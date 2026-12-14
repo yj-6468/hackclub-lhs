@@ -6,6 +6,7 @@
   const messages = byId('messages');
   const modelPicker = byId('chat-model');
   const modelLabels = { sonnet: 'Sonnet', haiku: 'Haiku', opus: 'Opus' };
+  const MAX_IMAGES = 10;
   const MAX_ATTACHMENT_CHARS = 3_100_000;
   const MAX_INLINE_PDF_BYTES = 2_000_000;
   const MAX_PDF_BYTES = 30_000_000;
@@ -24,7 +25,7 @@
   let attachments = [];
   let preparingFiles = false;
   let editing = null;
-  let web = false;
+  const webButton = byId('use-web');
 
   function attachmentPreview(file, container) {
     if (file.media_type === PDF_TYPE) {
@@ -72,17 +73,21 @@
     }
     const bitmap = await createImageBitmap(file);
     try {
-      const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       const context = canvas.getContext('2d');
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      for (const quality of [.85, .65, .45]) {
-        const data = canvas.toDataURL('image/jpeg', quality).split(',')[1];
-        if (data.length <= 700000) return { media_type: 'image/jpeg', data };
+      const longestSide = Math.max(bitmap.width, bitmap.height);
+      // Reserve enough room for a full batch in the JSON request.
+      for (const limit of [1280, 960, 720, 512]) {
+        const scale = Math.min(1, limit / longestSide);
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        for (const quality of [.85, .65, .45]) {
+          const data = canvas.toDataURL('image/jpeg', quality).split(',')[1];
+          if (data.length <= MAX_ATTACHMENT_CHARS / MAX_IMAGES) return { media_type: 'image/jpeg', data };
+        }
       }
       throw new Error('This image is too detailed. Try a smaller image.');
     } finally { bitmap.close(); }
@@ -104,8 +109,8 @@
           if (total > (largePDFUploads ? MAX_PDF_BYTES : MAX_INLINE_PDF_BYTES)) {
             throw new Error(`Attach up to ${largePDFUploads ? '30 MB' : '2 MB'} of PDFs total per message.`);
           }
-        } else if (next.filter(file => file.media_type !== PDF_TYPE).length >= 3) {
-          throw new Error('Attach up to 3 images per message.');
+        } else if (next.filter(file => file.media_type !== PDF_TYPE).length >= MAX_IMAGES) {
+          throw new Error(`Attach up to ${MAX_IMAGES} images per message.`);
         }
         const attachment = await (isPDF ? readPDF(file) : readImage(file));
         next.push(attachment);
@@ -130,9 +135,8 @@
     const files = Array.from(event.clipboardData?.files || []);
     if (files.length) { event.preventDefault(); attachFiles(files); }
   });
-  byId('use-web').addEventListener('click', () => {
-    web = !web;
-    byId('use-web').setAttribute('aria-pressed', String(web));
+  webButton.addEventListener('click', () => {
+    webButton.setAttribute('aria-pressed', String(webButton.getAttribute('aria-pressed') !== 'true'));
   });
 
   async function api(method, body, credentials = authorization, query = '') {
@@ -402,7 +406,7 @@
     for (const id of ['attach-image', 'attach-pdf', 'send', 'new-chat', 'lock-chat', 'cancel-edit', 'usage-toggle', 'history-toggle']) {
       byId(id).disabled = blocked;
     }
-    byId('use-web').disabled = busy;
+    webButton.disabled = busy;
     modelPicker.disabled = busy;
     messageInput.disabled = busy;
     byId('edit-banner').hidden = !editing;
@@ -455,6 +459,7 @@
   }
 
   function clearChat() {
+    webButton.setAttribute('aria-pressed', 'true');
     history = [];
     editing = null;
     messages.replaceChildren();
@@ -533,6 +538,7 @@
     event.preventDefault();
     if (busy || preparingFiles || !authorization) return;
     const draft = messageInput.value;
+    const web = webButton.getAttribute('aria-pressed') === 'true';
     const sentFiles = attachments.slice();
     const pdfFiles = sentFiles.filter(file => file.media_type === PDF_TYPE);
     const images = sentFiles.filter(file => file.media_type !== PDF_TYPE);
@@ -601,7 +607,7 @@
         attachmentSize += pdf.data?.length || 0;
       }
     }
-    return textLength > 120000 || attachmentSize > MAX_ATTACHMENT_CHARS || imageCount > 6 ||
+    return textLength > 120000 || attachmentSize > MAX_ATTACHMENT_CHARS || imageCount > MAX_IMAGES * 2 ||
       pdfCount > MAX_PDFS || pdfBytes > MAX_PDF_BYTES;
   }
 

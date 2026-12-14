@@ -26,11 +26,14 @@ test('image paste, web toggle, failed-send recovery and new chat work without we
   const paste=new w.Event('paste',{cancelable:true}); Object.defineProperty(paste,'clipboardData',{value:{files:[{type:'image/png',size:10}]}});
   el('message').dispatchEvent(paste); await tick();
   assert.equal(el('attachments').querySelectorAll('img').length,1);
-  el('use-web').click(); el('chat-form').dispatchEvent(new w.Event('submit',{cancelable:true})); await tick();
+  assert.equal(el('use-web').getAttribute('aria-pressed'), 'true');
+  el('chat-form').dispatchEvent(new w.Event('submit',{cancelable:true})); await tick();
   assert.equal(sent.web,true); assert.equal(sent.messages[0].images.length,1);
   assert.equal(sent.model,'sonnet');
   assert.equal(el('attachments').querySelectorAll('img').length,1);
+  el('use-web').click();
   fail=false; el('chat-form').dispatchEvent(new w.Event('submit',{cancelable:true})); await tick();
+  assert.equal(sent.web, false);
   assert.equal(el('attachments').children.length,0); assert.equal(w.document.querySelectorAll('.sent-images img').length,1);
   assert.equal(w.document.querySelector('.sources a').href,'https://example.com/');
   el('message').value='Continue.'; el('chat-form').dispatchEvent(new w.Event('submit',{cancelable:true})); await tick();
@@ -38,6 +41,12 @@ test('image paste, web toggle, failed-send recovery and new chat work without we
   el('message').value='And then?'; el('chat-form').dispatchEvent(new w.Event('submit',{cancelable:true})); await tick();
   assert.equal(sent.messages.length,3); assert.equal(sent.messages[0].content,'Continue.');
   el('new-chat').click(); assert.equal(el('messages').children.length,0);
+  assert.equal(el('use-web').getAttribute('aria-pressed'), 'true');
+  const batch = new w.Event('paste', { cancelable: true });
+  Object.defineProperty(batch, 'clipboardData', { value: { files: Array(10).fill({ type: 'image/png', size: 10 }) } });
+  el('message').dispatchEvent(batch); await tick();
+  el('chat-form').dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
+  assert.equal(sent.messages[0].images.length, 10);
   el('lock-chat').click(); assert.equal(el('conversation').hidden,true);
   w.close();
 });

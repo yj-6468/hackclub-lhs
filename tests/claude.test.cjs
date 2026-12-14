@@ -292,9 +292,13 @@ test('validates images and forwards only canonical image content blocks', async 
   const handler = createHandler({env, fetchImpl: async (_, init) => { received = JSON.parse(init.body); return success(); }});
   assert.equal((await request(handler, {body: {messages:[{role:'user',content:'Describe',images:[{...png, url:'https://ignored.example'}]}]}})).status,200);
   assert.deepEqual(received.messages[0].content[0], {type:'image',source:{type:'base64',...png}});
+  assert.equal(received.tools[0].name, 'web_search');
+  const message = { ...question[0], images: Array(10).fill(png) };
+  assert.equal((await request(handler, { body: { messages: [message], web: false } })).status, 200);
+  assert.equal(received.messages[0].content.filter(block => block.type === 'image').length, 10);
   assert.equal(received.tools, undefined);
   const reject = createHandler({env,fetchImpl:()=>assert.fail('Invalid images must not reach provider')});
-  for (const images of [[{...png,media_type:'image/svg+xml'}],[{...png,data:'AAAA'}],Array(4).fill(png),[{...png,data:'a'.repeat(700004)}]])
+  for (const images of [[{...png,media_type:'image/svg+xml'}],[{...png,data:'AAAA'}],Array(11).fill(png),[{...png,data:'a'.repeat(700004)}]])
     assert.equal((await request(reject,{body:{messages:[{role:'user',content:'Describe',images}]}})).status,400);
 });
 
