@@ -249,8 +249,94 @@
   const eastern = { timeZone: 'America/New_York' };
   const easternDay = () => new Intl.DateTimeFormat('sv-SE', eastern).format(new Date());
 
+  const savedTurns = new Map();
+  let threadId = null;
+  let turnIds = [];
+  let threadLoad = 0;
+
+  function toggleDrawer(open) {
+    byId('workspace-sidebar').classList.toggle('open', open);
+    byId('open-chats').setAttribute('aria-expanded', String(open));
+    byId('close-chats').hidden = !open;
+    if (open) byId('thread-list').querySelector('button')?.focus();
+  }
+  byId('open-chats').addEventListener('click', () => toggleDrawer(true));
+  byId('close-chats').addEventListener('click', () => toggleDrawer(false));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !byId('close-chats').hidden) {
+      toggleDrawer(false);
+      byId('open-chats').focus();
+    }
+  });
+
+  function renderThreads() {
+    const list = byId('thread-list');
+    list.replaceChildren();
+    const threads = new Map();
+    const recent = [...savedTurns.values()].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    for (const turn of recent) {
+      const id = turn.threadId || turn.turnId;
+      if (threads.has(id)) continue;
+      const chain = [];
+      let current = turn;
+      while (current && (current.threadId || current.turnId) === id) {
+        chain.push(current);
+        current = savedTurns.get(current.parentId);
+      }
+      threads.set(id, chain.reverse());
+    }
+    for (const [id, turns] of threads) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.title = turns[0].message.trim().replace(/\s+/g, ' ').slice(0, 90);
+      button.textContent = button.title;
+      button.setAttribute('aria-current', String(id === threadId));
+      button.addEventListener('click', () => {
+        if (busy || preparingFiles) return;
+        toggleDrawer(false);
+        if (id === threadId) return;
+        clearChat();
+        threadId = id;
+        for (const turn of turns) {
+          const article = addMessage('user', turn.message);
+          addEditAction(article, history.length, turn.message, []);
+          addMessage('assistant', turn.reply);
+          history.push({ role: 'user', content: turn.message }, { role: 'assistant', content: turn.reply });
+          turnIds.push(turn.turnId);
+        }
+        renderThreads();
+        messages.scrollTop = messages.scrollHeight;
+      });
+      list.append(button);
+    }
+  }
+
+  async function loadThreads() {
+    const load = ++threadLoad;
+    const status = byId('thread-status');
+    byId('retry-threads').hidden = true;
+    status.textContent = 'Loading chats…';
+    let offset = 0;
+    try {
+      do {
+        const page = await api('GET', undefined, authorization, '?view=history&offset=' + offset);
+        if (load !== threadLoad) return;
+        for (const entry of page.entries) savedTurns.set(entry.turnId, entry);
+        offset = page.next;
+      } while (offset !== null);
+      renderThreads();
+      status.textContent = savedTurns.size ? '' : 'No recent chats';
+    } catch (error) {
+      if (load !== threadLoad) return;
+      if (error.status === 401) return lock();
+      status.textContent = 'Could not load chats.';
+      byId('retry-threads').hidden = false;
+    }
+  }
+  byId('retry-threads').addEventListener('click', loadThreads);
+
   async function refreshHistory(offset = 0) {
-    if (!historyAvailable || activeView !== 'history') return;
+    if (!isAdmin || !historyAvailable || activeView !== 'history') return;
     const load = ++usageLoad;
     const entries = byId('history-entries');
     const status = byId('history-status');
@@ -258,9 +344,9 @@
     const member = byId('history-member');
     if (offset === 0) entries.replaceChildren();
     more.disabled = true;
-    status.textContent = isAdmin ? 'Loading diagnostics…' : 'Loading history…';
+    status.textContent = 'Loading diagnostics…';
     const query = new URLSearchParams({
-      view: isAdmin ? 'diagnostics' : 'history', date: byId('history-date').value, offset
+      view: 'diagnostics', date: byId('history-date').value, offset
     });
     if (isAdmin) query.set('member', member.value || signedInId);
     try {
@@ -310,7 +396,7 @@
   function setView(view) {
     usageLoad++;
     if (isAdmin && view === 'diagnostics') view = 'history';
-    const allowed = (isAdmin && view === 'usage') || (historyAvailable && view === 'history');
+    const allowed = (isAdmin && view === 'usage') || (isAdmin && historyAvailable && view === 'history');
     activeView = allowed ? view : 'chat';
     for (const report of ['usage', 'history']) {
       byId(report + '-panel').hidden = activeView !== report;
@@ -463,6 +549,9 @@
   }
 
   function clearChat() {
+    threadId = null;
+    turnIds = [];
+    for (const row of byId('thread-list').children) row.setAttribute('aria-current', 'false');
     webButton.setAttribute('aria-pressed', 'true');
     history = [];
     editing = null;
@@ -476,6 +565,13 @@
   }
 
   function lock() {
+    threadLoad++;
+    toggleDrawer(false);
+    savedTurns.clear();
+    byId('thread-list').replaceChildren();
+    byId('thread-status').textContent = '';
+    byId('recent-chats').hidden = true;
+    byId('open-chats').hidden = true;
     clearChat();
     authorization = '';
     signedInId = '';
@@ -517,8 +613,11 @@
       isAdmin = result.isAdmin === true;
       byId('usage-toggle').hidden = !isAdmin;
       historyAvailable = result.chatHistoryAvailable === true;
-      byId('history-title').textContent = isAdmin ? 'Diagnostics' : 'History';
-      byId('history-toggle').hidden = !historyAvailable;
+      const personal = historyAvailable && !isAdmin;
+      byId('recent-chats').hidden = !personal;
+      byId('open-chats').hidden = !personal;
+      byId('history-toggle').hidden = !isAdmin || !historyAvailable;
+      if (personal) loadThreads();
       byId('history-member').hidden = !isAdmin;
       byId('history-member-label').hidden = !isAdmin;
       const allowedModels = Array.isArray(result.allowedModels) ? result.allowedModels : ['haiku'];
@@ -566,6 +665,10 @@
       await preparePDFUploads(pending);
       byId('chat-status').textContent = 'Thinking…';
       const payload = { messages: pending.map(chatPayload), web, model: modelPicker.value };
+      if (historyAvailable && !isAdmin) {
+        payload.threadId = threadId;
+        payload.parentId = turnIds[index / 2 - 1] || null;
+      }
       const encoder = new TextEncoder();
       while (encoder.encode(JSON.stringify(payload)).length > 4_000_000) {
         if (payload.messages.length === 1) throw new Error('This message exceeds the 4 MB request limit. Split it into smaller parts.');
@@ -579,6 +682,13 @@
         finishEdit();
       }
       history = [...prior, nextMessage, { role: 'assistant', content: result.reply }];
+      if (result.turn) {
+        threadId = result.turn.threadId;
+        turnIds = [...turnIds.slice(0, index / 2), result.turn.turnId];
+        savedTurns.set(result.turn.turnId, { ...result.turn, message: content, reply: result.reply });
+        byId('thread-status').textContent = '';
+        renderThreads();
+      }
       addEditAction(userMessage, index, draft.trim(), sentFiles);
       addMessage('assistant', result.reply, [], result.sources || []);
       byId('chat-status').textContent = result.truncated ? 'Reply reached the length limit. Ask me to continue.' : (result.warning || '');

@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { loadAccounts, authenticate, listConfiguredIds } = require('../server/accounts.cjs');
 const { createUsageStore, addClaudeUsage, estimateCostNanos, usageDay } = require('../server/usage.cjs');
 const { createPDFStore, validPDFSizes, validPDFUpload, MAX_PDF_BYTES, MAX_PDFS, PDF_TYPE } = require('../server/pdf-uploads.cjs');
@@ -162,7 +163,7 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
           if (!usageStore) return send(503, { error: 'Connect storage to enable Diagnostics.' });
           const offset = Number(params.get('offset') || '0');
           if (!Number.isSafeInteger(offset) || offset < 0) return send(400, { error: 'Invalid history page.' });
-          const history = await usageStore.readChats(member, date || usageDay(now()), offset);
+          const history = await usageStore.readChats(member, personalHistory ? date : date || usageDay(now()), offset);
           return send(200, isAdmin ? { ...history, members: listConfiguredIds(env) } : history);
         } catch {
           return send(503, { error: 'Storage is unavailable. Please try again.' });
@@ -188,6 +189,11 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
       catch { return send(503, { error: 'PDF uploads are unavailable right now. Please try again.' }); }
     }
     if (!validMessages(body?.messages, userId, pdfStore)) return send(400, { error: 'This conversation is too long or invalid. Please start a new chat.' });
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+    if (personalHistory && [body.threadId, body.parentId].some(id =>
+      id != null && (typeof id !== 'string' || !uuid.test(id)))) {
+      return send(400, { error: 'Invalid conversation reference.' });
+    }
     const web = body.web === undefined || body.web === true;
     const selection = body.model === undefined ? 'haiku' : body.model;
     if (typeof selection !== 'string' || !Object.hasOwn(MODEL_IDS, selection)) {
@@ -210,8 +216,19 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
       if (usageStore) {
         totals.pricedRequests = status === 200 && completeEstimate ? 1 : 0;
         const chat = status === 200 ? { message: body.messages.at(-1).content, reply: payload.reply } : undefined;
-        try { await usageStore.record(userId, totals, startedAt, chat); }
-        catch { console.warn('Club helper could not save usage counters.'); }
+        if (chat && personalHistory) {
+          const turnId = randomUUID();
+          Object.assign(chat, { turnId, threadId: body.threadId || turnId, parentId: body.parentId || null });
+        }
+        try {
+          await usageStore.record(userId, totals, startedAt, chat);
+          if (chat && personalHistory) {
+            payload.turn = { turnId: chat.turnId, threadId: chat.threadId, parentId: chat.parentId, timestamp: startedAt };
+          }
+        } catch {
+          console.warn('Club helper could not save usage counters.');
+          if (chat && personalHistory) payload.warning = 'This reply could not be saved to your chat history.';
+        }
       }
       return send(status, payload);
     }

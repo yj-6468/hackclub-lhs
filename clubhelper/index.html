@@ -7,16 +7,16 @@
     <meta name="referrer" content="no-referrer" />
     <title>Club helper · Hack Club LHS</title>
     <link rel="icon" href="/assets/favicon.png" />
-    <link rel="stylesheet" href="/clubhelper/styles.css?v=usage-history" />
+    <link rel="stylesheet" href="/clubhelper/styles.css?v=recent-chats" />
     <script src="/clubhelper/vendor/marked.js" defer></script>
     <script src="/clubhelper/vendor/dompurify.js" defer></script>
     <script src="/clubhelper/vendor/katex.js" defer></script>
     <script src="/clubhelper/markdown.js?v=math-20261114" defer></script>
-    <script src="/clubhelper/chat.js?v=personal-history" defer></script>
+    <script src="/clubhelper/chat.js?v=recent-chats" defer></script>
   </head>
   <body>
     <div class="app-shell">
-      <aside class="sidebar" aria-label="Workspace">
+      <aside id="workspace-sidebar" class="sidebar" aria-label="Workspace">
         <a class="workspace-brand" href="/">
           <span>Hack Club LHS</span>
         </a>
@@ -32,6 +32,12 @@
             <span class="external-mark" aria-hidden="true">↗</span>
           </a>
         </nav>
+        <nav id="recent-chats" aria-label="Recent chats" hidden>
+          <p class="nav-label">Recent chats</p>
+          <div id="thread-list"></div>
+          <p id="thread-status" class="nav-label" role="status"></p>
+          <button id="retry-threads" class="quiet-button" type="button" hidden>Retry</button>
+        </nav>
         <div class="sidebar-bottom">
           <p class="privacy-note">A little help for your next idea.<br />Chats stay in this tab and clear on refresh.</p>
           <div class="account">
@@ -43,8 +49,10 @@
         </div>
       </aside>
 
+      <button id="close-chats" type="button" aria-label="Close chats" hidden></button>
       <main class="main-panel">
         <header class="topbar">
+          <button id="open-chats" class="quiet-button" type="button" aria-controls="workspace-sidebar" aria-expanded="false" hidden>Chats</button>
           <nav class="breadcrumb" aria-label="Breadcrumb">
             <span class="breadcrumb-parent">Hack Club LHS</span>
             <span class="breadcrumb-separator" aria-hidden="true">/</span>

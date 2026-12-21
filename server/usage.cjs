@@ -87,7 +87,7 @@ function createUsageStore(env, fetchImpl = fetch) {
       }
       if (chat) {
         const chatIndex = key + ':chat-index:' + memberKey(id) + ':' + usageDay(timestamp);
-        const entryKey = key + ':chat:' + randomUUID();
+        const entryKey = key + ':chat:' + (chat.turnId || randomUUID());
         commands.push(
           ['SET', entryKey, JSON.stringify({ timestamp, ...chat }), 'EX', CHAT_TTL_SECONDS],
           ['ZADD', chatIndex, Date.parse(timestamp), entryKey],
@@ -120,8 +120,21 @@ function createUsageStore(env, fetchImpl = fetch) {
       };
     },
     async readChats(id, date, offset) {
-      const chatIndex = key + ':chat-index:' + memberKey(id) + ':' + date;
-      const { result: keys } = await command('/', ['ZREVRANGE', chatIndex, offset, offset + CHAT_PAGE_SIZE]);
+      const prefix = key + ':chat-index:' + memberKey(id) + ':';
+      let keys;
+      if (date) {
+        ({ result: keys } = await command('/', ['ZREVRANGE', prefix + date, offset, offset + CHAT_PAGE_SIZE]));
+      } else {
+        // A rolling 14-day window can touch 15 Eastern calendar dates.
+        const today = Date.parse(usageDay(Date.now()));
+        const commands = Array.from({ length: 15 }, (_, index) => {
+          const day = new Date(today - index * 86400000).toISOString().slice(0, 10);
+          return ['ZREVRANGE', prefix + day, 0, offset + CHAT_PAGE_SIZE];
+        });
+        const days = await command('/pipeline', commands);
+        if (days.some(day => !Array.isArray(day.result))) throw new Error('Chat history could not be read.');
+        keys = days.flatMap(day => day.result).slice(offset, offset + CHAT_PAGE_SIZE + 1);
+      }
       if (!Array.isArray(keys)) throw new Error('Chat history could not be read.');
       const page = keys.slice(0, CHAT_PAGE_SIZE);
       if (!page.length) return { entries: [], next: null };
@@ -134,7 +147,9 @@ function createUsageStore(env, fetchImpl = fetch) {
         if (typeof value === 'string') {
           bytes += Buffer.byteLength(value);
           if (entries.length && bytes > 4_000_000) break;
-          entries.push(JSON.parse(value));
+          const entry = JSON.parse(value);
+          if (!date) entry.turnId = page[consumed].slice((key + ':chat:').length);
+          entries.push(entry);
         }
         consumed++;
       }

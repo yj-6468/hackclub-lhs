@@ -505,8 +505,10 @@ test('estimates model, cache, search, and long Haiku usage in integer USD nanodo
 test('slot 16 gets personal history without access to other members or admin tools', async () => {
   const config = { ...env, CLAUDE_USER_16_ID: 'personal', CLAUDE_USER_16_PASSWORD: 'fixture-password' };
   const reads = [];
-  const handler = createHandler({ env: config, usageStore: {
-    async readChats(id) { reads.push(id); return { entries: [], next: null }; }
+  const saved = [];
+  const handler = createHandler({ env: config, fetchImpl: async () => success(), usageStore: {
+    async record(id, totals, timestamp, chat) { saved.push(chat); },
+    async readChats(id) { reads.push(id); return { entries: saved, next: null }; }
   } });
   const headers = { authorization: credentials('personal', 'fixture-password') };
   const get = query => request(handler, { method: 'GET', headers, url: '/api/clubhelper' + query });
@@ -517,6 +519,13 @@ test('slot 16 gets personal history without access to other members or admin too
     assert.equal((await get('?view=' + view)).status, 403);
   }
   assert.deepEqual(reads, ['personal']);
+  const first = (await request(handler, { headers })).body.turn;
+  const body = { messages: question, threadId: first.threadId, parentId: first.turnId };
+  const second = (await request(handler, { headers, body })).body.turn;
+  assert.notEqual(second.turnId, first.turnId);
+  assert.equal(second.threadId, first.threadId);
+  assert.equal(second.parentId, first.turnId);
+  assert.deepEqual((await get('?view=history')).body.entries, saved);
 });
 
 test('long prompts reach Claude intact with optional family-specific model settings', async () => {

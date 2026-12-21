@@ -210,3 +210,22 @@ noscript { padding: 16px; color: #bd4242; font-size: 13px; }
 .history-entry details { margin-top: 6px; }
 .history-entry p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .toolbar:has(#usage-toggle:not([hidden])) { flex-wrap: wrap; justify-content: flex-end; }
+
+#recent-chats { margin-top: 24px; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+#thread-list button {
+  display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 6px;
+  text-align: left; color: var(--ink); font-size: 13px; line-height: 1.4;
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; background: transparent;
+}
+#thread-list button:hover { background: #efefec; }
+#thread-list button[aria-current="true"] { background: #e5e5e1; font-weight: 500; }
+#thread-list button:focus-visible { outline-offset: -2px; }
+#thread-status:not(:empty) { margin-top: 10px; line-height: 1.5; }
+#recent-chats:not([hidden]) + .sidebar-bottom .privacy-note,
+#open-chats, #close-chats { display: none; }
+@media (max-width: 680px) {
+  #open-chats { display: inline-flex; }
+  #open-chats:not([hidden]) + .breadcrumb { display: none; }
+  #workspace-sidebar.open { display: flex; position: fixed; inset: 0 auto 0 0; width: min(82vw, 280px); z-index: 5; }
+  #close-chats { display: block; position: fixed; inset: 0; background: #0003; border: 0; z-index: 4; }
+}

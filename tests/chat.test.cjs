@@ -185,7 +185,7 @@ test('the PDF picker sends multiple private uploads and reuses them for follow-u
 });
 
 
-test('personal History displays only the signed-in account’s chats', async () => {
+test('personal sidebar reopens threads, continues them and clears on sign-out', async () => {
   const { window: w } = new JSDOM(fs.readFileSync('clubhelper/index.html', 'utf8'), {
     url: 'https://club.example/clubhelper/', runScripts: 'outside-only'
   });
@@ -194,11 +194,21 @@ test('personal History displays only the signed-in account’s chats', async () 
     w.AbortSignal = AbortSignal;
     const el = id => w.document.getElementById(id);
     const tick = () => new Promise(resolve => setTimeout(resolve, 15));
-    w.fetch = async url => {
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    let sent;
+    w.fetch = async (url, init) => {
+      if (init.method === 'POST') {
+        sent = JSON.parse(init.body);
+        return Response.json({ reply: 'Third reply', turn: { threadId: 'a', turnId: 'c', parentId: 'b', timestamp: '2026-12-04T12:00:00Z' } });
+      }
       if (!url.includes('?')) return Response.json({ userId: 'personal', chatHistoryAvailable: true });
       assert.match(url, /view=history/);
       assert.doesNotMatch(url, /member=/);
-      return Response.json({ entries: [{ timestamp: new Date().toISOString(), message: 'My question', reply: 'My answer' }], next: null });
+      return Response.json({ entries: [
+        { timestamp: '2026-12-03T12:00:00Z', threadId: 'a', turnId: 'b', parentId: 'a', message: 'Second', reply: 'Second reply' },
+        { timestamp: '2026-12-02T12:00:00Z', turnId: 'old', message: 'Legacy question', reply: 'Legacy reply' },
+        { timestamp: '2026-12-01T12:00:00Z', threadId: 'a', turnId: 'a', message: 'My question', reply: 'My answer' }
+      ], next: null });
     };
     w.eval(fs.readFileSync('clubhelper/chat.js', 'utf8'));
     el('user-id').value = 'personal';
@@ -206,14 +216,25 @@ test('personal History displays only the signed-in account’s chats', async () 
     el('access-form').dispatchEvent(new w.Event('submit', { cancelable: true }));
     await tick();
     assert.equal(el('message').hasAttribute('maxlength'), false);
-    assert.equal(el('history-toggle').textContent, 'History');
-    assert.equal(el('history-toggle').hidden, false);
-    el('history-toggle').click();
+    assert.equal(el('history-toggle').hidden, true);
+    assert.equal(el('recent-chats').hidden, false);
+    const list = el('thread-list');
+    assert.deepEqual(Array.from(list.children, button => button.textContent), ['My question', 'Legacy question']);
+    list.firstChild.click();
+    assert.equal(el('messages').children.length, 4);
+    el('message').value = 'Third';
+    el('chat-form').dispatchEvent(new w.Event('submit', { cancelable: true }));
     await tick();
-    assert.equal(el('history-member').hidden, true);
-    assert.equal(el('usage-toggle').hidden, true);
-    assert.match(el('history-entries').textContent, /My question/);
+    assert.equal(sent.threadId, 'a');
+    assert.equal(sent.parentId, 'b');
+    assert.deepEqual(sent.messages.map(message => message.content), ['My question', 'My answer', 'Second', 'Second reply', 'Third']);
+    el('new-chat').click();
+    list.lastChild.click();
+    assert.equal(el('messages').children.length, 2);
+    list.firstChild.click();
+    assert.equal(el('messages').children.length, 6);
     el('lock-chat').click();
-    assert.equal(el('history-entries').textContent, '');
+    assert.equal(list.textContent, '');
+    assert.equal(el('recent-chats').hidden, true);
   } finally { w.close(); }
 });
