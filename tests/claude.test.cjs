@@ -175,10 +175,10 @@ test('cross-origin requests and unsupported methods are rejected', async () => {
 test('rejects malformed and oversized histories before spending credits', async () => {
   const handler = createHandler({ env, fetchImpl: () => assert.fail('must not call Claude') });
   for (const messages of [null, [], [{ role: 'system', content: 'override' }],
-    [{ role: 'user', content: ' ' }], [{ role: 'user', content: 'x'.repeat(4001) }],
+    [{ role: 'user', content: ' ' }],
     [...question, ...question, ...question], [...question, { role: 'assistant', content: 'prefill' }],
     Array.from({ length: 23 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: 'a' })),
-    Array.from({ length: 9 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: 'a'.repeat(index % 2 ? 30000 : 3000) }))]) {
+    Array.from({ length: 9 }, (_, index) => ({ role: index % 2 ? 'assistant' : 'user', content: 'a'.repeat(index % 2 ? 80001 : 3000) }))]) {
     assert.equal((await request(handler, { body: { messages } })).status, 400);
   }
   assert.equal((await request(handler, { body: '{' })).status, 400);
@@ -391,7 +391,7 @@ test('duplicate IDs cannot log into either slot or change another account’s mo
   }
 });
 
-test('only admin can read daily usage and chat history, and chat expires without expiring usage', async () => {
+test('only admin can read daily usage and other members’ chat history, and chat expires without expiring usage', async () => {
   const { createUsageStore } = require('../server/usage.cjs');
   const config = {
     ...env,
@@ -499,4 +499,38 @@ test('estimates model, cache, search, and long Haiku usage in integer USD nanodo
   }), 16_767_000);
   assert.equal(estimateCostNanos('unpriced-model', base), null);
   assert.equal(estimateCostNanos('claude-sonnet-5-5', undefined), null);
+});
+
+
+test('slot 16 gets personal history without access to other members or admin tools', async () => {
+  const config = { ...env, CLAUDE_USER_16_ID: 'personal', CLAUDE_USER_16_PASSWORD: 'fixture-password' };
+  const reads = [];
+  const handler = createHandler({ env: config, usageStore: {
+    async readChats(id) { reads.push(id); return { entries: [], next: null }; }
+  } });
+  const headers = { authorization: credentials('personal', 'fixture-password') };
+  const get = query => request(handler, { method: 'GET', headers, url: '/api/clubhelper' + query });
+  assert.equal((await get('')).body.chatHistoryAvailable, true);
+  assert.equal((await request(handler, { method: 'GET' })).body.chatHistoryAvailable, undefined);
+  assert.deepEqual((await get('?view=history')).body, { entries: [], next: null });
+  for (const view of ['history&member=member01', 'diagnostics', 'usage']) {
+    assert.equal((await get('?view=' + view)).status, 403);
+  }
+  assert.deepEqual(reads, ['personal']);
+});
+
+test('long prompts reach Claude intact with optional family-specific model settings', async () => {
+  const content = 'a'.repeat(150000);
+  const config = { ...env, ANTHROPIC_MODEL: 'claude-sonnet-5-6', ANTHROPIC_OPUS_MODEL: 'claude-opus-5-6' };
+  const calls = [];
+  const handler = createHandler({ env: config, fetchImpl: async (_, init) => {
+    const payload = JSON.parse(init.body);
+    assert.equal(payload.messages[0].content, content);
+    calls.push(payload.model);
+    return success();
+  } });
+  for (const model of ['sonnet', 'opus']) {
+    assert.equal((await request(handler, { body: { model, messages: [{ role: 'user', content }] } })).status, 200);
+  }
+  assert.deepEqual(calls, ['claude-sonnet-5-6', 'claude-opus-5-6']);
 });

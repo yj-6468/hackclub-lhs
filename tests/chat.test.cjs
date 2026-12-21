@@ -39,7 +39,7 @@ test('image paste, web toggle, failed-send recovery and new chat work without we
   el('message').value='Continue.'; el('chat-form').dispatchEvent(new w.Event('submit',{cancelable:true})); await tick();
   assert.equal(sent.messages.length,3); assert.equal(sent.messages[1].content.length,80000);
   el('message').value='And then?'; el('chat-form').dispatchEvent(new w.Event('submit',{cancelable:true})); await tick();
-  assert.equal(sent.messages.length,3); assert.equal(sent.messages[0].content,'Continue.');
+  assert.equal(sent.messages.length,5); assert.equal(sent.messages[2].content,'Continue.');
   el('new-chat').click(); assert.equal(el('messages').children.length,0);
   assert.equal(el('use-web').getAttribute('aria-pressed'), 'true');
   const batch = new w.Event('paste', { cancelable: true });
@@ -182,4 +182,38 @@ test('the PDF picker sends multiple private uploads and reuses them for follow-u
   } finally {
     w.close();
   }
+});
+
+
+test('personal History displays only the signed-in account’s chats', async () => {
+  const { window: w } = new JSDOM(fs.readFileSync('clubhelper/index.html', 'utf8'), {
+    url: 'https://club.example/clubhelper/', runScripts: 'outside-only'
+  });
+  try {
+    w.TextEncoder = TextEncoder;
+    w.AbortSignal = AbortSignal;
+    const el = id => w.document.getElementById(id);
+    const tick = () => new Promise(resolve => setTimeout(resolve, 15));
+    w.fetch = async url => {
+      if (!url.includes('?')) return Response.json({ userId: 'personal', chatHistoryAvailable: true });
+      assert.match(url, /view=history/);
+      assert.doesNotMatch(url, /member=/);
+      return Response.json({ entries: [{ timestamp: new Date().toISOString(), message: 'My question', reply: 'My answer' }], next: null });
+    };
+    w.eval(fs.readFileSync('clubhelper/chat.js', 'utf8'));
+    el('user-id').value = 'personal';
+    el('password').value = 'fixture-password';
+    el('access-form').dispatchEvent(new w.Event('submit', { cancelable: true }));
+    await tick();
+    assert.equal(el('message').hasAttribute('maxlength'), false);
+    assert.equal(el('history-toggle').textContent, 'History');
+    assert.equal(el('history-toggle').hidden, false);
+    el('history-toggle').click();
+    await tick();
+    assert.equal(el('history-member').hidden, true);
+    assert.equal(el('usage-toggle').hidden, true);
+    assert.match(el('history-entries').textContent, /My question/);
+    el('lock-chat').click();
+    assert.equal(el('history-entries').textContent, '');
+  } finally { w.close(); }
 });

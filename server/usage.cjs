@@ -21,10 +21,12 @@ function addClaudeUsage(totals, usage) {
 // Standard Claude API prices, expressed as integer USD nanodollars per token.
 // https://platform.claude.com/docs/en/about-claude/pricing
 const rates = new Map([
+  ['claude-sonnet-5-6', [2000, 10000, 100]],
   ['claude-sonnet-5-5', [2000, 10000, 100]],
   ['claude-sonnet-5', [2000, 10000, 200]],
   ['claude-sonnet-4-6', [3000, 15000, 300]],
   ['claude-sonnet-4-5', [3000, 15000, 300]],
+  ['claude-opus-5-6', [4000, 20000, 200]],
   ['claude-opus-5-5', [4000, 20000, 200]]
 ]);
 
@@ -125,10 +127,18 @@ function createUsageStore(env, fetchImpl = fetch) {
       if (!page.length) return { entries: [], next: null };
       const { result } = await command('/', ['MGET', ...page]);
       if (!Array.isArray(result)) throw new Error('Chat history could not be read.');
-      return {
-        entries: result.filter(value => typeof value === 'string').map(value => JSON.parse(value)),
-        next: keys.length > CHAT_PAGE_SIZE ? offset + CHAT_PAGE_SIZE : null
-      };
+      const entries = [];
+      let bytes = 0;
+      let consumed = 0;
+      for (const value of result) {
+        if (typeof value === 'string') {
+          bytes += Buffer.byteLength(value);
+          if (entries.length && bytes > 4_000_000) break;
+          entries.push(JSON.parse(value));
+        }
+        consumed++;
+      }
+      return { entries, next: keys.length > consumed ? offset + consumed : null };
     }
   };
 }

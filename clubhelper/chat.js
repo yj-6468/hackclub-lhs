@@ -250,7 +250,7 @@
   const easternDay = () => new Intl.DateTimeFormat('sv-SE', eastern).format(new Date());
 
   async function refreshHistory(offset = 0) {
-    if (!isAdmin || activeView !== 'history') return;
+    if (!historyAvailable || activeView !== 'history') return;
     const load = ++usageLoad;
     const entries = byId('history-entries');
     const status = byId('history-status');
@@ -258,15 +258,18 @@
     const member = byId('history-member');
     if (offset === 0) entries.replaceChildren();
     more.disabled = true;
-    status.textContent = 'Loading diagnostics…';
+    status.textContent = isAdmin ? 'Loading diagnostics…' : 'Loading history…';
     const query = new URLSearchParams({
-      view: 'diagnostics', date: byId('history-date').value, member: member.value || signedInId, offset
+      view: isAdmin ? 'diagnostics' : 'history', date: byId('history-date').value, offset
     });
+    if (isAdmin) query.set('member', member.value || signedInId);
     try {
       const result = await api('GET', undefined, authorization, '?' + query);
       if (load !== usageLoad) return;
-      member.replaceChildren(...result.members.map(id => new Option(id, id)));
-      member.value = query.get('member');
+      if (isAdmin) {
+        member.replaceChildren(...result.members.map(id => new Option(id, id)));
+        member.value = query.get('member');
+      }
       for (const entry of result.entries) {
         const article = document.createElement('article');
         article.className = 'history-entry';
@@ -306,17 +309,18 @@
 
   function setView(view) {
     usageLoad++;
-    if (view === 'diagnostics') view = 'history';
-    activeView = isAdmin && (view === 'usage' || (view === 'history' && historyAvailable)) ? view : 'chat';
+    if (isAdmin && view === 'diagnostics') view = 'history';
+    const allowed = (isAdmin && view === 'usage') || (historyAvailable && view === 'history');
+    activeView = allowed ? view : 'chat';
     for (const report of ['usage', 'history']) {
       byId(report + '-panel').hidden = activeView !== report;
-      byId(report + '-toggle').textContent = activeView === report ? 'Chat' : report === 'usage' ? 'Usage' : 'Diagnostics';
+      byId(report + '-toggle').textContent = activeView === report ? 'Chat' : report === 'usage' ? 'Usage' : byId('history-title').textContent;
     }
     byId('conversation').hidden = activeView !== 'chat';
     byId('new-chat').hidden = activeView !== 'chat';
     const url = new URL(window.location.href);
     if (activeView === 'chat') url.searchParams.delete('view');
-    else url.searchParams.set('view', activeView === 'history' ? 'diagnostics' : activeView);
+    else url.searchParams.set('view', isAdmin && activeView === 'history' ? 'diagnostics' : activeView);
     window.history.replaceState(null, '', url);
     if (activeView === 'usage') {
       byId('usage-title').focus();
@@ -513,7 +517,8 @@
       isAdmin = result.isAdmin === true;
       byId('usage-toggle').hidden = !isAdmin;
       historyAvailable = result.chatHistoryAvailable === true;
-      byId('history-toggle').hidden = !isAdmin || !historyAvailable;
+      byId('history-title').textContent = isAdmin ? 'Diagnostics' : 'History';
+      byId('history-toggle').hidden = !historyAvailable;
       byId('history-member').hidden = !isAdmin;
       byId('history-member-label').hidden = !isAdmin;
       const allowedModels = Array.isArray(result.allowedModels) ? result.allowedModels : ['haiku'];
@@ -560,7 +565,13 @@
     try {
       await preparePDFUploads(pending);
       byId('chat-status').textContent = 'Thinking…';
-      const result = await api('POST', { messages: pending.map(chatPayload), web, model: modelPicker.value });
+      const payload = { messages: pending.map(chatPayload), web, model: modelPicker.value };
+      const encoder = new TextEncoder();
+      while (encoder.encode(JSON.stringify(payload)).length > 4_000_000) {
+        if (payload.messages.length === 1) throw new Error('This message exceeds the 4 MB request limit. Split it into smaller parts.');
+        payload.messages.splice(0, 2);
+      }
+      const result = await api('POST', payload);
       if (typeof result.reply !== 'string' || !result.reply.trim()) throw new Error('Claude returned no text. Please try again.');
       if (editing) {
         for (const element of Array.from(messages.children).slice(index)) element.remove();
@@ -590,13 +601,11 @@
   });
 
   function exceedsContextLimits(list) {
-    let textLength = 0;
     let attachmentSize = 0;
     let imageCount = 0;
     let pdfCount = 0;
     let pdfBytes = 0;
     for (const message of list) {
-      textLength += message.content.length;
       for (const image of message.images || []) {
         imageCount++;
         attachmentSize += image.data.length;
@@ -607,7 +616,7 @@
         attachmentSize += pdf.data?.length || 0;
       }
     }
-    return textLength > 120000 || attachmentSize > MAX_ATTACHMENT_CHARS || imageCount > MAX_IMAGES * 2 ||
+    return attachmentSize > MAX_ATTACHMENT_CHARS || imageCount > MAX_IMAGES * 2 ||
       pdfCount > MAX_PDFS || pdfBytes > MAX_PDF_BYTES;
   }
 

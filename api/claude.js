@@ -6,7 +6,6 @@ const MAX_IMAGES = 10;
 const MAX_BODY_BYTES = 4_000_000;
 const MAX_ATTACHMENT_CHARS = 3_100_000;
 const MAX_INLINE_PDF_BYTES = 2_000_000;
-const MAX_HISTORY_CHARS = 120000;
 const MAX_MESSAGES = 21;
 const OPUS_SLOTS = new Set([1, 3, 6, 7]);
 const MODEL_IDS = Object.freeze({
@@ -26,7 +25,6 @@ function messagePDFs(message) {
 
 function validMessages(messages, userId, pdfStore) {
   if (!Array.isArray(messages) || !messages.length || messages.length > MAX_MESSAGES || messages.length % 2 !== 1) return false;
-  let total = 0;
   let attachmentChars = 0;
   let imageCount = 0;
   let pdfCount = 0;
@@ -34,7 +32,7 @@ function validMessages(messages, userId, pdfStore) {
   return messages.every((message, index) => {
     if (!message || message.role !== (index % 2 === 0 ? 'user' : 'assistant') ||
       typeof message.content !== 'string' || !message.content.trim() ||
-      message.content.length > (message.role === 'user' ? 4000 : 80000)) return false;
+      (message.role === 'assistant' && message.content.length > 80000)) return false;
     if (message.images !== undefined) {
       if (message.role !== 'user' || !Array.isArray(message.images) || message.images.length > MAX_IMAGES) return false;
       for (const image of message.images) {
@@ -67,8 +65,7 @@ function validMessages(messages, userId, pdfStore) {
         if (pdfBytes > MAX_PDF_BYTES) return false;
       }
     }
-    total += message.content.length;
-    return total <= MAX_HISTORY_CHARS && attachmentChars <= MAX_ATTACHMENT_CHARS;
+    return attachmentChars <= MAX_ATTACHMENT_CHARS;
   });
 }
 
@@ -140,6 +137,7 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     const { id: userId, slot } = account;
     const allowedModels = OPUS_SLOTS.has(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
     const isAdmin = slot === 1 && userId === 'admin';
+    const personalHistory = slot === 16;
     const params = new URL(req.url || '/', 'http://localhost').searchParams;
     const view = params.get('view');
     if (req.method === 'GET') {
@@ -157,19 +155,21 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
             return send(200, await usageStore.read(ids, date));
           }
           const member = params.get('member') || userId;
-          if (!isAdmin) return send(403, { error: 'Diagnostics is available to the Club helper admin.' });
+          if (!isAdmin && !(personalHistory && view === 'history' && member === userId)) {
+            return send(403, { error: 'You do not have access to this history.' });
+          }
           if (member !== userId && !listConfiguredIds(env).includes(member)) return send(404, { error: 'Unknown member ID.' });
           if (!usageStore) return send(503, { error: 'Connect storage to enable Diagnostics.' });
           const offset = Number(params.get('offset') || '0');
           if (!Number.isSafeInteger(offset) || offset < 0) return send(400, { error: 'Invalid history page.' });
           const history = await usageStore.readChats(member, date || usageDay(now()), offset);
-          return send(200, { ...history, members: listConfiguredIds(env) });
+          return send(200, isAdmin ? { ...history, members: listConfiguredIds(env) } : history);
         } catch {
           return send(503, { error: 'Storage is unavailable. Please try again.' });
         }
       }
       return send(200, { ok: true, userId, allowedModels, ...(isAdmin ? { isAdmin } : {}),
-        ...(usageStore ? { chatHistoryAvailable: true } : {}), ...(pdfStore ? { largePDFUploads: true } : {}) });
+        ...(usageStore && (isAdmin || personalHistory) ? { chatHistoryAvailable: true } : {}), ...(pdfStore ? { largePDFUploads: true } : {}) });
     }
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return send(415, { error: 'Send a JSON request.' });
@@ -196,9 +196,9 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     if (!allowedModels.includes(selection)) {
       return send(403, { error: 'This account cannot use the selected model.' });
     }
-    const sonnetOverride = env.ANTHROPIC_MODEL?.trim();
-    const model = selection === 'sonnet' && sonnetOverride?.startsWith('claude-sonnet-')
-      ? sonnetOverride : MODEL_IDS[selection];
+    const overrides = { sonnet: env.ANTHROPIC_MODEL, opus: env.ANTHROPIC_OPUS_MODEL };
+    const override = overrides[selection]?.trim();
+    const model = override?.startsWith(`claude-${selection}-`) ? override : MODEL_IDS[selection];
     if (!allow(`chat:${userId}`, 10) || !allow('chat:all', 60)) {
       res.setHeader('Retry-After', '60');
       return send(429, { error: 'Chat is busy. Please wait a minute before sending another message.' });
