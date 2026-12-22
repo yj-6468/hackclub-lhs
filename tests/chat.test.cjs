@@ -238,3 +238,33 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     assert.equal(el('recent-chats').hidden, true);
   } finally { w.close(); }
 });
+
+test('refresh restores the active personal conversation and sign-out clears the tab', async () => {
+  const { window: w } = new JSDOM(fs.readFileSync('clubhelper/index.html', 'utf8'), {
+    url: 'https://club.example/clubhelper/', runScripts: 'outside-only'
+  });
+  try {
+    w.TextEncoder = TextEncoder;
+    w.AbortSignal = AbortSignal;
+    w.HTMLElement.prototype.scrollIntoView = () => {};
+    w.sessionStorage.setItem('club-session', 'tab-id');
+    w.sessionStorage.setItem('club-thread', 'previous');
+    const el = id => w.document.getElementById(id);
+    let loggedOut = false;
+    w.fetch = async (url, init) => {
+      assert.equal(init.headers.Authorization, 'Session tab-id');
+      if (url.includes('logout')) loggedOut = true;
+      if (url.includes('history')) return Response.json({ entries: [
+        { turnId: 'previous', timestamp: new Date().toISOString(), message: 'Earlier question', reply: 'Saved answer' }
+      ], next: null });
+      return Response.json({ userId: 'personal', chatHistoryAvailable: true });
+    };
+    w.eval(fs.readFileSync('clubhelper/chat.js', 'utf8'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(el('access-panel').hidden, true);
+    assert.match(el('messages').textContent, /Saved answer/);
+    el('lock-chat').click();
+    assert.ok(loggedOut);
+    assert.equal(w.sessionStorage.length, 0);
+  } finally { w.close(); }
+});

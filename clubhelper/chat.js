@@ -142,7 +142,9 @@
   async function api(method, body, credentials = authorization, query = '') {
     const response = await fetch('/api/clubhelper' + query, {
       method,
-      headers: { Authorization: credentials, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization: credentials,
+        ...(method === 'GET' && !query && credentials.startsWith('Basic ') ? { 'X-Club-Login': '1' } : {}),
+        ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(method === 'POST' ? 235000 : 55000),
       cache: 'no-store'
@@ -249,6 +251,14 @@
   const eastern = { timeZone: 'America/New_York' };
   const easternDay = () => new Intl.DateTimeFormat('sv-SE', eastern).format(new Date());
 
+  function tabValue(key, value) {
+    try {
+      if (value === undefined) return sessionStorage.getItem(key);
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
+    } catch { return null; }
+  }
+
   const savedTurns = new Map();
   let threadId = null;
   let turnIds = [];
@@ -288,6 +298,7 @@
     for (const [id, turns] of threads) {
       const button = document.createElement('button');
       button.type = 'button';
+      button.dataset.thread = id;
       button.title = turns[0].message.trim().replace(/\s+/g, ' ').slice(0, 90);
       button.textContent = button.title;
       button.setAttribute('aria-current', String(id === threadId));
@@ -297,6 +308,7 @@
         if (id === threadId) return;
         clearChat();
         threadId = id;
+        tabValue('club-thread', id);
         for (const turn of turns) {
           const article = addMessage('user', turn.message);
           addEditAction(article, history.length, turn.message, []);
@@ -312,6 +324,7 @@
   }
 
   async function loadThreads() {
+    const previous = tabValue('club-thread');
     const load = ++threadLoad;
     const status = byId('thread-status');
     byId('retry-threads').hidden = true;
@@ -325,6 +338,10 @@
         offset = page.next;
       } while (offset !== null);
       renderThreads();
+      if (previous && !threadId && !busy && !preparingFiles && !messageInput.value && !attachments.length &&
+          previous === tabValue('club-thread')) {
+        Array.from(byId('thread-list').children).find(row => row.dataset.thread === previous)?.click();
+      }
       status.textContent = savedTurns.size ? '' : 'No recent chats';
     } catch (error) {
       if (load !== threadLoad) return;
@@ -549,6 +566,7 @@
   }
 
   function clearChat() {
+    tabValue('club-thread', null);
     threadId = null;
     turnIds = [];
     for (const row of byId('thread-list').children) row.setAttribute('aria-current', 'false');
@@ -565,6 +583,7 @@
   }
 
   function lock() {
+    tabValue('club-session', null);
     threadLoad++;
     toggleDrawer(false);
     savedTurns.clear();
@@ -604,11 +623,19 @@
     const password = byId('password').value;
     // UTF-8 supports passwords containing non-ASCII characters and colons.
     const credentials = `Basic ${btoa(String.fromCharCode(...new TextEncoder().encode(`${id}:${password}`)))}`;
+    await signIn(credentials);
+  });
+
+  async function signIn(credentials, restoring = false) {
     byId('unlock').disabled = true;
     byId('access-status').textContent = 'Signing in…';
     try {
       const result = await api('GET', undefined, credentials);
-      authorization = credentials;
+      if (!restoring) {
+        tabValue('club-session', result.session || null);
+        tabValue('club-thread', null);
+      }
+      authorization = result.session ? 'Session ' + result.session : credentials;
       signedInId = result.userId;
       isAdmin = result.isAdmin === true;
       byId('usage-toggle').hidden = !isAdmin;
@@ -634,9 +661,17 @@
       setBusy(false);
       setView(new URL(window.location.href).searchParams.get('view'));
     } catch (error) {
+      if (restoring && error.status === 401) {
+        lock();
+        byId('access-status').textContent = 'Session expired. Please sign in again.';
+        return;
+      }
       byId('access-status').textContent = error.name === 'TimeoutError' ? 'The connection timed out. Please try again.' : error.message;
-    } finally { byId('unlock').disabled = false; }
-  });
+    } finally {
+      byId('unlock').disabled = false;
+      byId('login-fields').disabled = false;
+    }
+  }
 
   chatForm.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -684,6 +719,7 @@
       history = [...prior, nextMessage, { role: 'assistant', content: result.reply }];
       if (result.turn) {
         threadId = result.turn.threadId;
+        tabValue('club-thread', threadId);
         turnIds = [...turnIds.slice(0, index / 2), result.turn.turnId];
         savedTurns.set(result.turn.turnId, { ...result.turn, message: content, reply: result.reply });
         byId('thread-status').textContent = '';
@@ -737,13 +773,24 @@
     }
   });
   byId('new-chat').addEventListener('click', clearChat);
-  byId('lock-chat').addEventListener('click', lock);
+  byId('lock-chat').addEventListener('click', () => {
+    if (authorization.startsWith('Session ')) {
+      api('POST', {}, authorization, '?view=logout').catch(() => {
+        if (!authorization) byId('access-status').textContent = 'Signed out locally. The server could not confirm sign-out.';
+      });
+    }
+    lock();
+  });
 
   // Enable credentials only after the submit handler exists and HTTP can serve the API.
   // If scripts fail to load, the form stays disabled instead of submitting a password in a URL.
   if (['http:', 'https:'].includes(window.location.protocol)) {
-    byId('login-fields').disabled = false;
-    byId('access-status').textContent = '';
+    const session = tabValue('club-session');
+    if (session) signIn('Session ' + session, true);
+    else {
+      byId('login-fields').disabled = false;
+      byId('access-status').textContent = '';
+    }
   } else {
     byId('access-status').textContent = 'Open this page through the website or local server to sign in.';
   }

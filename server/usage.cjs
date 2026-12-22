@@ -79,6 +79,18 @@ function createUsageStore(env, fetchImpl = fetch) {
   }
 
   return {
+    async createSession(sessionKey) {
+      const response = await command('/', ['SET', key + ':session:' + sessionKey, '1', 'EX', 43200]);
+      if (response.result !== 'OK') throw new Error('Session creation failed.');
+    },
+    async hasSession(sessionKey) {
+      const response = await command('/', ['EXISTS', key + ':session:' + sessionKey]);
+      return response.result === 1;
+    },
+    async revokeSession(sessionKey) {
+      const response = await command('/', ['DEL', key + ':session:' + sessionKey]);
+      if (response.error) throw new Error('Session removal failed.');
+    },
     async record(id, totals, timestamp, chat) {
       const dayKey = key + ':day:' + usageDay(timestamp);
       const commands = [['HSETNX', key, 'since', timestamp]];

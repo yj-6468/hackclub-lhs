@@ -543,3 +543,29 @@ test('long prompts reach Claude intact with optional family-specific model setti
   }
   assert.deepEqual(calls, ['claude-sonnet-5-6', 'claude-opus-5-6']);
 });
+
+test('only slot 16 can restore a session and signing out revokes it', async () => {
+  const config = { ...env, CLAUDE_USER_16_ID: 'personal', CLAUDE_USER_16_PASSWORD: 'fixture-password' };
+  const sessions = new Set();
+  const handler = createHandler({ env: config, usageStore: {
+    createSession: key => sessions.add(key),
+    hasSession: key => sessions.has(key),
+    revokeSession: key => sessions.delete(key)
+  } });
+  const login = authorization => request(handler, { method: 'GET', headers: { authorization, 'x-club-login': '1' } });
+  const other = await login(credentials());
+  assert.equal(other.headers['Set-Cookie'], undefined);
+  assert.equal(other.body.session, undefined);
+  const signed = await login(credentials('personal', 'fixture-password'));
+  assert.match(signed.headers['Set-Cookie'], /Secure; HttpOnly; SameSite=Strict/);
+  const headers = { cookie: signed.headers['Set-Cookie'].split(';')[0], authorization: 'Session ' + signed.body.session };
+  const restore = () => request(handler, { method: 'GET', headers });
+  assert.equal((await restore()).body.userId, 'personal');
+  assert.equal((await request(handler, { method: 'GET', headers: { ...headers, cookie: '' } })).status, 401);
+  config.CLAUDE_USER_16_PASSWORD = 'another-password';
+  assert.equal((await restore()).status, 401);
+  config.CLAUDE_USER_16_PASSWORD = 'fixture-password';
+  const logout = await request(handler, { url: '/api/clubhelper?view=logout', headers, body: {} });
+  assert.match(logout.headers['Set-Cookie'], /Max-Age=0/);
+  assert.equal((await restore()).status, 401);
+});

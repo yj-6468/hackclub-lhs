@@ -1,4 +1,4 @@
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash, randomBytes } = require('node:crypto');
 const { loadAccounts, authenticate, listConfiguredIds } = require('../server/accounts.cjs');
 const { createUsageStore, addClaudeUsage, estimateCostNanos, usageDay } = require('../server/usage.cjs');
 const { createPDFStore, validPDFSizes, validPDFUpload, MAX_PDF_BYTES, MAX_PDFS, PDF_TYPE } = require('../server/pdf-uploads.cjs');
@@ -87,6 +87,14 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+// Bind the tab and HttpOnly cookie to the current slot 16 credentials.
+function sessionKey(account, tab, cookie) {
+  return createHash('sha256').update(account.idDigest).update(account.passwordDigest)
+    .update(tab).update(cookie).digest('hex');
+}
+
+const cookieFlags = 'Path=/api/clubhelper; Secure; HttpOnly; SameSite=Strict';
+
 function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, usageStore, pdfStore = createPDFStore(env) } = {}) {
   if (usageStore === undefined) {
     try { usageStore = createUsageStore(env); }
@@ -131,7 +139,25 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
       res.setHeader('Retry-After', '60');
       return send(429, { error: 'Too many requests. Please wait a minute.' });
     }
-    const account = authenticate(req.headers.authorization, accounts);
+    const params = new URL(req.url || '/', 'http://localhost').searchParams;
+    const view = params.get('view');
+    const tab = /^Session ([a-f0-9]{32})$/.exec(req.headers.authorization || '')?.[1];
+    const cookie = /(?:^|; *)clubhelper_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+    let account = authenticate(req.headers.authorization, accounts);
+    const personal = accounts.find(item => item.slot === 16);
+    if (tab && cookie && personal && usageStore) {
+      const key = sessionKey(personal, tab, cookie);
+      try {
+        if (req.method === 'POST' && view === 'logout') {
+          res.setHeader('Set-Cookie', 'clubhelper_session=; Max-Age=0; ' + cookieFlags);
+          await usageStore.revokeSession(key);
+          return send(200, { ok: true });
+        }
+        if (await usageStore.hasSession(key)) account = personal;
+      } catch {
+        return send(503, { error: 'Session storage is unavailable. Please try again.' });
+      }
+    }
     if (!account) {
       return send(401, { error: 'Incorrect ID or password. Please try again or ask a club leader.' });
     }
@@ -139,8 +165,6 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     const allowedModels = OPUS_SLOTS.has(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
     const isAdmin = slot === 1 && userId === 'admin';
     const personalHistory = slot === 16;
-    const params = new URL(req.url || '/', 'http://localhost').searchParams;
-    const view = params.get('view');
     if (req.method === 'GET') {
       const date = params.get('date') || '';
       if (view === 'usage' || view === 'diagnostics' || view === 'history') {
@@ -169,7 +193,17 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
           return send(503, { error: 'Storage is unavailable. Please try again.' });
         }
       }
-      return send(200, { ok: true, userId, allowedModels, ...(isAdmin ? { isAdmin } : {}),
+      let session;
+      if (personalHistory && usageStore && !tab && req.headers['x-club-login'] === '1') {
+        const token = randomBytes(32).toString('hex');
+        const tabId = randomBytes(16).toString('hex');
+        try {
+          await usageStore.createSession(sessionKey(account, tabId, token));
+          res.setHeader('Set-Cookie', 'clubhelper_session=' + token + '; ' + cookieFlags);
+          session = tabId;
+        } catch { console.warn('Club helper could not create a refresh session.'); }
+      }
+      return send(200, { ok: true, userId, allowedModels, ...(session ? { session } : {}), ...(isAdmin ? { isAdmin } : {}),
         ...(usageStore && (isAdmin || personalHistory) ? { chatHistoryAvailable: true } : {}), ...(pdfStore ? { largePDFUploads: true } : {}) });
     }
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
