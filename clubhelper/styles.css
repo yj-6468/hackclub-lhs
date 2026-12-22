@@ -236,12 +236,17 @@ noscript { padding: 16px; color: #bd4242; font-size: 13px; }
 
 .assistant .message-label { margin-right: auto; }
 .assistant .message-header { gap: 4px; flex-wrap: wrap; }
-#pdf-export { display: none; }
+#pdf-export { overflow-wrap: anywhere; color: #191919; }
+@media screen {
+  #pdf-preview { max-width: 800px; margin: auto; padding: 0 20px 48px; }
+  .pdf-toolbar { position: sticky; top: 0; background: white; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 0; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
+  #pdf-hint { font-size: 13px; color: #65645f; }
+  @media (max-width: 650px) { #pdf-hint { order: 1; width: 100%; } }
+}
 
 @media print {
   @page { margin: 16mm 17mm; }
-  body.exporting-pdf > :not(#pdf-export) { display: none !important; }
-  body.exporting-pdf #pdf-export { display: block; color: #191919; overflow-wrap: anywhere; }
+  .pdf-toolbar { display: none; }
   #pdf-export .message-body { font-size: 11pt; line-height: 1.5; }
   #pdf-export :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
   #pdf-export :is(p, li) { orphans: 2; widows: 2; }

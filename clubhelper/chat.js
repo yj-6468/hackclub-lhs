@@ -480,29 +480,50 @@
     if (historyOffset !== null) refreshHistory(historyOffset);
   });
 
+  const preview = byId('pdf-preview');
+  const pdfPage = byId('pdf-export');
+  const shell = document.querySelector('.app-shell');
+  let previewTrigger;
+
   function clearPdfExport() {
-    byId('pdf-export')?.remove();
-    document.body.classList.remove('exporting-pdf');
+    if (preview.hidden) return;
+    preview.hidden = true;
+    pdfPage.replaceChildren();
+    shell.hidden = false;
+    previewTrigger?.focus({ preventScroll: true });
+    previewTrigger = null;
   }
 
-  window.addEventListener('afterprint', clearPdfExport);
-
-  function saveReplyPdf(article) {
-    clearPdfExport();
-    // Print outside the scrollable chat so long replies can span pages.
-    const page = document.createElement('section');
-    page.id = 'pdf-export';
-    for (const part of article.querySelectorAll(':scope > .message-body, :scope > .sources')) {
-      page.append(part.cloneNode(true));
-    }
-    document.body.append(page);
-    document.body.classList.add('exporting-pdf');
+  byId('pdf-back').addEventListener('click', clearPdfExport);
+  preview.addEventListener('keydown', event => {
+    if (event.key === 'Escape') clearPdfExport();
+  });
+  byId('pdf-print').addEventListener('click', () => {
     try {
       window.print();
     } catch {
-      clearPdfExport();
-      byId('chat-status').textContent = 'Printing is unavailable. Open Club helper in a browser that supports Save as PDF.';
+      byId('pdf-hint').textContent = 'Use your browser’s Print menu to save this page as a PDF.';
     }
+  });
+
+  function previewReplyPdf(trigger, text, content, sources) {
+    // Keep the visible document mounted through preview, printing and retries.
+    const body = text.cloneNode(true);
+    if (!body.textContent.trim()) {
+      body.classList.remove('markdown-body');
+      body.textContent = content;
+    }
+    if (!body.textContent.trim()) {
+      byId('chat-status').textContent = 'This reply has no text to export.';
+      return;
+    }
+    pdfPage.replaceChildren(body);
+    if (sources) pdfPage.append(sources.cloneNode(true));
+    previewTrigger = trigger;
+    byId('pdf-hint').textContent = 'Choose Save as PDF in the print dialog.';
+    shell.hidden = true;
+    preview.hidden = false;
+    byId('pdf-print').focus();
   }
 
   function addMessage(role, content, files = [], sources = []) {
@@ -559,8 +580,8 @@
       pdf.type = 'button';
       pdf.className = 'quiet-button message-action save-pdf';
       pdf.textContent = 'Save PDF';
-      pdf.title = 'Choose Save as PDF in the print dialog';
-      pdf.addEventListener('click', () => saveReplyPdf(article));
+      pdf.title = 'Preview this reply before saving as PDF';
+      pdf.addEventListener('click', () => previewReplyPdf(pdf, text, content, article.querySelector('.sources')));
       header.append(copy, pdf);
     }
     messages.append(article);

@@ -7,12 +7,12 @@
     <meta name="referrer" content="no-referrer" />
     <title>Club helper · Hack Club LHS</title>
     <link rel="icon" href="/assets/favicon.png" />
-    <link rel="stylesheet" href="/clubhelper/styles.css?v=reply-pdf" />
+    <link rel="stylesheet" href="/clubhelper/styles.css?v=pdf-preview-2" />
     <script src="/clubhelper/vendor/marked.js" defer></script>
     <script src="/clubhelper/vendor/dompurify.js" defer></script>
     <script src="/clubhelper/vendor/katex.js" defer></script>
     <script src="/clubhelper/markdown.js?v=math-20261114" defer></script>
-    <script src="/clubhelper/chat.js?v=reply-pdf" defer></script>
+    <script src="/clubhelper/chat.js?v=pdf-preview-2" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -160,5 +160,13 @@
         </div>
       </main>
     </div>
+    <section id="pdf-preview" aria-label="PDF preview" hidden>
+      <div class="pdf-toolbar">
+        <button type="button" class="quiet-button" id="pdf-back">Back to chat</button>
+        <span id="pdf-hint" role="status">Choose Save as PDF in the print dialog.</span>
+        <button type="button" class="primary-button" id="pdf-print">Print / Save PDF</button>
+      </div>
+      <article id="pdf-export"></article>
+    </section>
   </body>
 </html>
