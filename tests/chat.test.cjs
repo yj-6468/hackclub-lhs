@@ -67,6 +67,7 @@ test('uploads a PDF, copies the reply, and replaces a conversation branch only a
       await tick();
     };
     let sent;
+    w.ChatMarkdown = require('../clubhelper/markdown.js')(require('marked'), require('dompurify')(w), require('katex'));
     let copied;
     let fail = false;
     Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async text => { copied = text; } } });
@@ -98,6 +99,20 @@ test('uploads a PDF, copies the reply, and replaces a conversation branch only a
     el('message').value = 'A follow-up';
     await submit('chat-form');
     assert.equal(el('messages').children.length, 4);
+    const save = doc.querySelector('.assistant .save-pdf');
+    let exported;
+    w.print = () => { exported = el('pdf-export'); };
+    save.click();
+    assert.equal(exported.querySelector('strong').textContent, 'Reply');
+    assert.equal(exported.textContent.trim(), 'Reply to Summarize this PDF.');
+    assert.ok(doc.body.classList.contains('exporting-pdf'));
+    w.dispatchEvent(new w.Event('afterprint'));
+    assert.equal(el('pdf-export'), null);
+    assert.ok(!doc.body.classList.contains('exporting-pdf'));
+    w.print = () => { throw new Error('unsupported'); };
+    save.click();
+    assert.equal(el('pdf-export'), null);
+    assert.match(el('chat-status').textContent, /Printing is unavailable/);
     el('message').value = 'Unsent draft';
     doc.querySelector('.edit-message').click();
     assert.equal(el('edit-banner').hidden, false);

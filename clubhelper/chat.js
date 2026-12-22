@@ -480,6 +480,31 @@
     if (historyOffset !== null) refreshHistory(historyOffset);
   });
 
+  function clearPdfExport() {
+    byId('pdf-export')?.remove();
+    document.body.classList.remove('exporting-pdf');
+  }
+
+  window.addEventListener('afterprint', clearPdfExport);
+
+  function saveReplyPdf(article) {
+    clearPdfExport();
+    // Print outside the scrollable chat so long replies can span pages.
+    const page = document.createElement('section');
+    page.id = 'pdf-export';
+    for (const part of article.querySelectorAll(':scope > .message-body, :scope > .sources')) {
+      page.append(part.cloneNode(true));
+    }
+    document.body.append(page);
+    document.body.classList.add('exporting-pdf');
+    try {
+      window.print();
+    } catch {
+      clearPdfExport();
+      byId('chat-status').textContent = 'Printing is unavailable. Open Club helper in a browser that supports Save as PDF.';
+    }
+  }
+
   function addMessage(role, content, files = [], sources = []) {
     const article = document.createElement('article');
     article.className = `message ${role}`;
@@ -530,7 +555,13 @@
         clearTimeout(resetTimer);
         resetTimer = setTimeout(() => { copy.textContent = 'Copy reply'; }, 1800);
       });
-      header.append(copy);
+      const pdf = document.createElement('button');
+      pdf.type = 'button';
+      pdf.className = 'quiet-button message-action save-pdf';
+      pdf.textContent = 'Save PDF';
+      pdf.title = 'Choose Save as PDF in the print dialog';
+      pdf.addEventListener('click', () => saveReplyPdf(article));
+      header.append(copy, pdf);
     }
     messages.append(article);
     if (role === 'assistant') article.scrollIntoView({ block: 'start' });
@@ -596,6 +627,7 @@
   }
 
   function clearChat() {
+    clearPdfExport();
     tabValue('club-thread', null);
     threadId = null;
     turnIds = [];
