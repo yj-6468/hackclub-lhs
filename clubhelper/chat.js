@@ -279,6 +279,29 @@
     }
   });
 
+  async function deleteThread(id, title) {
+    if (busy || preparingFiles || !window.confirm(`Delete “${title}” and all its messages? This cannot be undone.`)) return;
+    const status = byId('thread-status');
+    setBusy(true);
+    status.textContent = 'Deleting chat…';
+    try {
+      await api('POST', { threadId: id }, authorization, '?view=delete-thread');
+      for (const [key, turn] of savedTurns) {
+        if ((turn.threadId || turn.turnId) === id) savedTurns.delete(key);
+      }
+      if (threadId === id) clearChat();
+      renderThreads();
+      status.textContent = savedTurns.size ? '' : 'No recent chats';
+    } catch (error) {
+      if (error.status === 401) return lock();
+      status.textContent = error.message;
+    } finally {
+      if (signedInId) setBusy(false);
+      else busy = false;
+      if (signedInId && !threadId) messageInput.focus();
+    }
+  }
+
   function renderThreads() {
     const list = byId('thread-list');
     list.replaceChildren();
@@ -319,7 +342,14 @@
         renderThreads();
         messages.scrollTop = messages.scrollHeight;
       });
-      list.append(button);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'delete-thread';
+      remove.title = 'Delete chat';
+      remove.setAttribute('aria-label', 'Delete chat: ' + button.title);
+      remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
+      remove.addEventListener('click', () => deleteThread(id, button.title));
+      list.append(button, remove);
     }
   }
 
@@ -569,7 +599,7 @@
     tabValue('club-thread', null);
     threadId = null;
     turnIds = [];
-    for (const row of byId('thread-list').children) row.setAttribute('aria-current', 'false');
+    for (const row of byId('thread-list').querySelectorAll('[data-thread]')) row.setAttribute('aria-current', 'false');
     webButton.setAttribute('aria-pressed', 'true');
     history = [];
     editing = null;
@@ -652,7 +682,7 @@
       byId('attach-pdf').title = `Attach up to ${MAX_PDFS} PDFs (${largePDFUploads ? '30 MB' : '2 MB'} total)`;
       modelPicker.replaceChildren(...allowedModels.filter(model => Object.hasOwn(modelLabels, model))
         .map(model => new Option(modelLabels[model], model)));
-      if (allowedModels.includes('haiku')) modelPicker.value = 'haiku';
+      modelPicker.value = allowedModels.includes(result.defaultModel) ? result.defaultModel : 'haiku';
       byId('password').value = '';
       byId('access-panel').hidden = true;
       byId('conversation').hidden = false;

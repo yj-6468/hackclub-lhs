@@ -142,8 +142,8 @@ test('all 25 account slots can sign in without returning the account list or pas
   for (let slot = 1; slot <= 25; slot++) {
     const result = await request(handler, { method: 'GET', headers: { authorization: credentials(`member${slot}`, `unique-test-password-${slot}`) } });
     assert.equal(result.status, 200);
-    const allowedModels = [1, 3, 6, 7].includes(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
-    assert.deepEqual(result.body, { ok: true, userId: `member${slot}`, allowedModels });
+    const allowedModels = [1, 3, 6, 7, 16].includes(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
+    assert.deepEqual(result.body, { ok: true, userId: `member${slot}`, allowedModels, ...(slot === 16 ? { defaultModel: 'sonnet' } : {}) });
   }
   assert.equal((await request(handler, { method: 'GET', headers: { authorization: credentials('member26', 'unique-test-password-26') } })).status, 401);
 });
@@ -225,7 +225,7 @@ test('only the authenticated slots can request Opus and client model IDs are rej
   for (let slot = 1; slot <= 25; slot++) {
     const headers = { authorization: credentials(`member${26 - slot}`, `test-password-${slot}`) };
     const result = await request(handler, { headers, body: { messages: question, model: 'opus', slot: 1 } });
-    assert.equal(result.status, [1, 3, 6, 7].includes(slot) ? 200 : 403);
+    assert.equal(result.status, [1, 3, 6, 7, 16].includes(slot) ? 200 : 403);
   }
   const headers = { authorization: credentials('member24', 'test-password-2') };
   assert.equal((await request(handler, { headers, body: { messages: question, model: 'haiku' } })).status, 200);
@@ -235,7 +235,7 @@ test('only the authenticated slots can request Opus and client model IDs are rej
     assert.equal((await request(handler, { headers, body: { messages: question, model } })).status, 400);
   }
   assert.deepEqual(forwardedModels, [
-    ...Array(4).fill('claude-opus-5-5'), 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'
+    ...Array(5).fill('claude-opus-5-5'), 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'
   ]);
 });
 
@@ -568,4 +568,47 @@ test('only slot 16 can restore a session and signing out revokes it', async () =
   const logout = await request(handler, { url: '/api/clubhelper?view=logout', headers, body: {} });
   assert.match(logout.headers['Set-Cookie'], /Max-Age=0/);
   assert.equal((await restore()).status, 401);
+});
+
+
+test('slot 16 defaults to Sonnet and deletion is scoped to its authenticated ID', async () => {
+  const config = { ...env, CLAUDE_USER_16_ID: 'personal', CLAUDE_USER_16_PASSWORD: 'fixture-password' };
+  const deleted = [];
+  const handler = createHandler({ env: config, usageStore: {
+    async record() {},
+    async deleteThread(id, threadId) { deleted.push([id, threadId]); }
+  }, fetchImpl: async (_, init) => {
+    assert.equal(JSON.parse(init.body).model, 'claude-sonnet-5-5');
+    return success();
+  } });
+  const headers = { authorization: credentials('personal', 'fixture-password') };
+  const result = await request(handler, { headers });
+  assert.equal(result.status, 200);
+  const url = '/api/clubhelper?view=delete-thread';
+  const body = { threadId: result.body.turn.threadId, member: 'member02' };
+  assert.equal((await request(handler, { url, body })).status, 403);
+  assert.equal((await request(handler, { url, headers, body: {} })).status, 400);
+  assert.equal((await request(handler, { url, headers, body })).status, 200);
+  assert.deepEqual(deleted, [['personal', body.threadId]]);
+});
+
+test('thread deletion removes only matching chat records and index entries, including legacy turns', async () => {
+  const { createUsageStore } = require('../server/usage.cjs');
+  const actions = [];
+  const store = createUsageStore({ KV_REST_API_URL: 'https://test.upstash.io', KV_REST_API_TOKEN: 'test' }, async (_, init) => {
+    const commands = JSON.parse(init.body);
+    actions.push(...commands);
+    return Response.json(commands.map(() => ({ result: 1 })));
+  });
+  const timestamp = new Date().toISOString();
+  store.readChats = async (id, date, offset) => {
+    assert.equal(id, 'personal');
+    return offset === 0 ? { entries: [{ timestamp, turnId: 'child', threadId: 'old' }], next: 1 }
+      : { entries: [{ timestamp, turnId: 'old' }, { timestamp, turnId: 'other' }], next: null };
+  };
+  await store.deleteThread('personal', 'old');
+  assert.deepEqual(actions.map(command => command[0]), ['ZREM', 'DEL', 'ZREM', 'DEL']);
+  assert.match(actions[1][1], /:chat:child$/);
+  assert.match(actions[3][1], /:chat:old$/);
+  assert.match(actions[0][1], /:chat-index:/);
 });

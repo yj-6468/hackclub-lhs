@@ -8,7 +8,7 @@ const MAX_BODY_BYTES = 4_000_000;
 const MAX_ATTACHMENT_CHARS = 3_100_000;
 const MAX_INLINE_PDF_BYTES = 2_000_000;
 const MAX_MESSAGES = 21;
-const OPUS_SLOTS = new Set([1, 3, 6, 7]);
+const OPUS_SLOTS = new Set([1, 3, 6, 7, 16]);
 const MODEL_IDS = Object.freeze({
   sonnet: 'claude-sonnet-5-5',
   haiku: 'claude-haiku-5-5',
@@ -165,6 +165,7 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     const allowedModels = OPUS_SLOTS.has(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
     const isAdmin = slot === 1 && userId === 'admin';
     const personalHistory = slot === 16;
+    const defaultModel = personalHistory ? 'sonnet' : 'haiku';
     if (req.method === 'GET') {
       const date = params.get('date') || '';
       if (view === 'usage' || view === 'diagnostics' || view === 'history') {
@@ -203,7 +204,7 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
           session = tabId;
         } catch { console.warn('Club helper could not create a refresh session.'); }
       }
-      return send(200, { ok: true, userId, allowedModels, ...(session ? { session } : {}), ...(isAdmin ? { isAdmin } : {}),
+      return send(200, { ok: true, userId, allowedModels, ...(personalHistory ? { defaultModel } : {}), ...(session ? { session } : {}), ...(isAdmin ? { isAdmin } : {}),
         ...(usageStore && (isAdmin || personalHistory) ? { chatHistoryAvailable: true } : {}), ...(pdfStore ? { largePDFUploads: true } : {}) });
     }
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -212,6 +213,20 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     let body;
     try { body = await readBody(req); }
     catch (error) { return send(error.message === 'too-large' ? 413 : 400, { error: 'The message is too large or could not be read.' }); }
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+    if (view === 'delete-thread') {
+      if (!personalHistory) return send(403, { error: 'You cannot delete chats.' });
+      if (typeof body?.threadId !== 'string' || !uuid.test(body.threadId)) {
+        return send(400, { error: 'Invalid chat ID.' });
+      }
+      if (!usageStore) return send(503, { error: 'Chat storage is unavailable.' });
+      try {
+        await usageStore.deleteThread(userId, body.threadId);
+        return send(200, { ok: true });
+      } catch {
+        return send(503, { error: 'Could not delete this chat. Please try again.' });
+      }
+    }
     if (view === 'pdf-upload') {
       if (!pdfStore) return send(503, { error: 'Large PDF uploads are unavailable right now.' });
       if (!validPDFSizes(body?.sizes)) return send(400, { error: 'Attach up to 10 PDFs totaling 30 MB.' });
@@ -223,13 +238,12 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
       catch { return send(503, { error: 'PDF uploads are unavailable right now. Please try again.' }); }
     }
     if (!validMessages(body?.messages, userId, pdfStore)) return send(400, { error: 'This conversation is too long or invalid. Please start a new chat.' });
-    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
     if (personalHistory && [body.threadId, body.parentId].some(id =>
       id != null && (typeof id !== 'string' || !uuid.test(id)))) {
       return send(400, { error: 'Invalid conversation reference.' });
     }
     const web = body.web === undefined || body.web === true;
-    const selection = body.model === undefined ? 'haiku' : body.model;
+    const selection = body.model === undefined ? defaultModel : body.model;
     if (typeof selection !== 'string' || !Object.hasOwn(MODEL_IDS, selection)) {
       return send(400, { error: 'Choose a model from the chat menu.' });
     }

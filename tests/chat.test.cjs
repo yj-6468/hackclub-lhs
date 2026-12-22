@@ -197,11 +197,15 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     w.HTMLElement.prototype.scrollIntoView = () => {};
     let sent;
     w.fetch = async (url, init) => {
+      if (url.includes('view=delete-thread')) {
+        assert.equal(JSON.parse(init.body).threadId, 'a');
+        return Response.json({ ok: true });
+      }
       if (init.method === 'POST') {
         sent = JSON.parse(init.body);
         return Response.json({ reply: 'Third reply', turn: { threadId: 'a', turnId: 'c', parentId: 'b', timestamp: '2026-12-04T12:00:00Z' } });
       }
-      if (!url.includes('?')) return Response.json({ userId: 'personal', chatHistoryAvailable: true });
+      if (!url.includes('?')) return Response.json({ userId: 'personal', chatHistoryAvailable: true, allowedModels: ['sonnet', 'haiku', 'opus'], defaultModel: 'sonnet' });
       assert.match(url, /view=history/);
       assert.doesNotMatch(url, /member=/);
       return Response.json({ entries: [
@@ -219,7 +223,7 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     assert.equal(el('history-toggle').hidden, true);
     assert.equal(el('recent-chats').hidden, false);
     const list = el('thread-list');
-    assert.deepEqual(Array.from(list.children, button => button.textContent), ['My question', 'Legacy question']);
+    assert.deepEqual(Array.from(list.querySelectorAll('[data-thread]'), button => button.textContent), ['My question', 'Legacy question']);
     list.firstChild.click();
     assert.equal(el('messages').children.length, 4);
     el('message').value = 'Third';
@@ -229,10 +233,20 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     assert.equal(sent.parentId, 'b');
     assert.deepEqual(sent.messages.map(message => message.content), ['My question', 'My answer', 'Second', 'Second reply', 'Third']);
     el('new-chat').click();
-    list.lastChild.click();
+    list.querySelector('[data-thread=old]').click();
     assert.equal(el('messages').children.length, 2);
     list.firstChild.click();
     assert.equal(el('messages').children.length, 6);
+    assert.equal(el('chat-model').value, 'sonnet');
+    w.confirm = () => false;
+    list.querySelector('.delete-thread').click();
+    assert.equal(el('messages').children.length, 6);
+    w.confirm = () => true;
+    list.querySelector('.delete-thread').click();
+    await tick();
+    assert.equal(el('messages').children.length, 0);
+    assert.equal(list.textContent, 'Legacy question');
+    assert.equal(w.sessionStorage.getItem('club-thread'), null);
     el('lock-chat').click();
     assert.equal(list.textContent, '');
     assert.equal(el('recent-chats').hidden, true);

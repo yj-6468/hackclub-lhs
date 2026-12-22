@@ -131,6 +131,22 @@ function createUsageStore(env, fetchImpl = fetch) {
         })
       };
     },
+    async deleteThread(id, threadId) {
+      // Only derive deletion keys from this member's index, including older single-turn chats.
+      const commands = [];
+      let offset = 0;
+      do {
+        const page = await this.readChats(id, '', offset);
+        for (const turn of page.entries) {
+          if ((turn.threadId || turn.turnId) !== threadId) continue;
+          const index = key + ':chat-index:' + memberKey(id) + ':' + usageDay(turn.timestamp);
+          const entry = key + ':chat:' + turn.turnId;
+          commands.push(['ZREM', index, entry], ['DEL', entry]);
+        }
+        offset = page.next;
+      } while (offset !== null);
+      if (commands.length) await transact(commands);
+    },
     async readChats(id, date, offset) {
       const prefix = key + ':chat-index:' + memberKey(id) + ':';
       let keys;
