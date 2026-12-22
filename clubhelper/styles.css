@@ -256,3 +256,14 @@ noscript { padding: 16px; color: #bd4242; font-size: 13px; }
   #pdf-export :is(tr, .math-display) { break-inside: avoid; }
   #pdf-export .sources { border-top: 1px solid #ccc; padding-top: 8pt; }
 }
+
+.quiz { white-space: normal; border: 1px solid var(--line); border-radius: 10px; padding: clamp(14px, 3vw, 24px); }
+.quiz-title { margin: 0; font-size: 18px; line-height: 1.4; }
+.quiz-progress { font-size: 13px; color: #65645f; margin: 4px 0 16px; }
+.quiz-prompt { font-weight: 500; margin-bottom: 14px; }
+.quiz-choice { display: block; width: 100%; text-align: left; background: white; padding: 10px 14px; border-radius: 7px; color: inherit; border: 1px solid #deded9; margin-top: 8px; overflow-wrap: anywhere; }
+.quiz-choice:hover:enabled { background: var(--surface); border-color: #aaa; }
+.quiz-choice:disabled { opacity: 1; cursor: default; }
+.quiz-choice.correct { background: #edf8f1; border-color: #64a67b; color: #205d39; }
+.quiz-choice.incorrect { background: #fff3f1; border-color: #d18a83; color: #963d35; }
+.quiz-feedback:not(:empty) { margin: 16px 0; font-size: 14px; }

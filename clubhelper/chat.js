@@ -526,6 +526,14 @@
     byId('pdf-print').focus();
   }
 
+  byId('make-quiz').addEventListener('click', () => {
+    const topic = messageInput.value.trim() || (attachments.length ? 'the attached material' : '');
+    const prefix = 'Make an interactive quiz about ';
+    if (!messageInput.value.startsWith(prefix)) messageInput.value = prefix + topic;
+    messageInput.focus();
+    messageInput.setSelectionRange(messageInput.value.length, messageInput.value.length);
+  });
+
   function addMessage(role, content, files = [], sources = []) {
     const article = document.createElement('article');
     article.className = `message ${role}`;
@@ -536,7 +544,11 @@
     label.textContent = role === 'user' ? 'You' : 'Club helper';
     const text = document.createElement(role === 'assistant' ? 'div' : 'p');
     text.className = 'message-body';
-    if (role === 'assistant' && window.ChatMarkdown) {
+    const quiz = role === 'assistant' && window.ClubQuiz?.parse(content);
+    if (quiz) {
+      window.ClubQuiz.render(text, quiz);
+      content = window.ClubQuiz.worksheet(quiz);
+    } else if (role === 'assistant' && window.ChatMarkdown) {
       window.ChatMarkdown.render(text, content);
     } else {
       text.textContent = content;
@@ -581,7 +593,16 @@
       pdf.className = 'quiet-button message-action save-pdf';
       pdf.textContent = 'Save PDF';
       pdf.title = 'Preview this reply before saving as PDF';
-      pdf.addEventListener('click', () => previewReplyPdf(pdf, text, content, article.querySelector('.sources')));
+      pdf.addEventListener('click', () => {
+        let printable = text;
+        if (quiz) {
+          printable = document.createElement('div');
+          printable.className = 'message-body';
+          printable.textContent = content;
+          window.ChatMarkdown?.render(printable, content);
+        }
+        previewReplyPdf(pdf, printable, content, article.querySelector('.sources'));
+      });
       header.append(copy, pdf);
     }
     messages.append(article);
@@ -592,7 +613,7 @@
 
   function updateComposer() {
     const blocked = busy || preparingFiles;
-    for (const id of ['attach-image', 'attach-pdf', 'send', 'new-chat', 'lock-chat', 'cancel-edit', 'usage-toggle', 'history-toggle']) {
+    for (const id of ['attach-image', 'attach-pdf', 'make-quiz', 'send', 'new-chat', 'lock-chat', 'cancel-edit', 'usage-toggle', 'history-toggle']) {
       byId(id).disabled = blocked;
     }
     webButton.disabled = busy;

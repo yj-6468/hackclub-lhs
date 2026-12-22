@@ -304,3 +304,57 @@ test('refresh restores the active personal conversation and sign-out clears the 
     assert.equal(w.sessionStorage.length, 0);
   } finally { w.close(); }
 });
+
+test('interactive quiz grades locally, resets, and exports a complete worksheet', async t => {
+  const { window: w } = new JSDOM(fs.readFileSync('clubhelper/index.html', 'utf8'), {
+    url: 'https://club.example/clubhelper/', runScripts: 'outside-only'
+  });
+  t.after(() => w.close());
+  w.TextEncoder = TextEncoder;
+  w.AbortSignal = AbortSignal;
+  w.HTMLElement.prototype.scrollIntoView = () => {};
+  w.ChatMarkdown = require('../clubhelper/markdown.js')(require('marked'), require('dompurify')(w), require('katex'));
+  const el = id => w.document.getElementById(id);
+  const find = selector => w.document.querySelector(selector);
+  const submit = async id => {
+    el(id).dispatchEvent(new w.Event('submit', { cancelable: true }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+  };
+  const quiz = { title: 'Arithmetic', questions: [
+    { question: 'Two plus two?', choices: ['3', '4'], answer: 1, explanation: 'Two pairs make four.' },
+    { question: 'One plus one?', choices: ['2', '3'], answer: 0, explanation: 'One pair makes two.' }
+  ] };
+  let requests = 0;
+  w.fetch = async (_, init) => {
+    if (init.method === 'GET') return Response.json({userId:'tester', allowedModels:['haiku']});
+    requests++;
+    return Response.json({reply:'```quiz\n' + JSON.stringify(quiz) + '\n```'});
+  };
+  w.eval(fs.readFileSync('clubhelper/quiz.js','utf8'));
+  w.eval(fs.readFileSync('clubhelper/chat.js','utf8'));
+  el('user-id').value = 'tester';
+  el('password').value = 'test-password';
+  await submit('access-form');
+  el('message').value = 'arithmetic';
+  el('make-quiz').click();
+  assert.equal(el('message').value, 'Make an interactive quiz about arithmetic');
+  await submit('chat-form');
+  assert.equal(find('.quiz-feedback').textContent, '');
+  find('.quiz-choice').click();
+  assert.match(find('.quiz-feedback').textContent, /Correct answer: B.*Two pairs/);
+  find('.quiz-choice.correct').click();
+  const next = find('.quiz .primary-button');
+  next.click();
+  find('.quiz-choice').click();
+  next.click();
+  assert.match(find('.quiz-progress').textContent, /Final score · 1 \/ 2/);
+  next.click();
+  assert.match(find('.quiz-progress').textContent, /Question 1 of 2 · Score 0\/2/);
+  find('.save-pdf').click();
+  assert.match(el('pdf-export').textContent, /Two plus two.*One plus one.*Answer key.*One pair/s);
+  assert.equal(el('pdf-export').querySelector('button'), null);
+  assert.equal(requests, 1);
+  quiz.questions[0].answer = 2;
+  assert.equal(w.ClubQuiz.parse(JSON.stringify(quiz)), null);
+  assert.equal(w.ClubQuiz.parse('```quiz\n{bad}\n```'), null);
+});

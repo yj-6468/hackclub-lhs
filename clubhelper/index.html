@@ -7,12 +7,13 @@
     <meta name="referrer" content="no-referrer" />
     <title>Club helper · Hack Club LHS</title>
     <link rel="icon" href="/assets/favicon.png" />
-    <link rel="stylesheet" href="/clubhelper/styles.css?v=pdf-preview-2" />
+    <link rel="stylesheet" href="/clubhelper/styles.css?v=quiz-1" />
     <script src="/clubhelper/vendor/marked.js" defer></script>
     <script src="/clubhelper/vendor/dompurify.js" defer></script>
     <script src="/clubhelper/vendor/katex.js" defer></script>
     <script src="/clubhelper/markdown.js?v=math-20261114" defer></script>
-    <script src="/clubhelper/chat.js?v=pdf-preview-2" defer></script>
+    <script src="/clubhelper/quiz.js?v=quiz-1" defer></script>
+    <script src="/clubhelper/chat.js?v=quiz-1" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -142,6 +143,7 @@
                     <button id="attach-image" title="Attach up to 10 images, 10 MB each" class="quiet-button" type="button">+ Image</button>
                     <button id="attach-pdf" class="quiet-button" type="button" title="Attach PDFs">+ PDF</button>
                     <button id="use-web" class="quiet-button" type="button" aria-pressed="true" title="Search the web and read public links">Web</button>
+                    <button id="make-quiz" class="quiet-button" type="button" title="Draft an interactive quiz request">Quiz</button>
                     <select id="chat-model" class="quiet-button model-picker" aria-label="Claude model">
                       <option value="haiku">Haiku</option>
                     </select>
