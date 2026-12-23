@@ -13,7 +13,7 @@
     <script src="/clubhelper/vendor/katex.js" defer></script>
     <script src="/clubhelper/markdown.js?v=math-20261114" defer></script>
     <script src="/clubhelper/quiz.js?v=quiz-1" defer></script>
-    <script src="/clubhelper/chat.js?v=quiz-1" defer></script>
+    <script src="/clubhelper/chat.js?v=clear-chats" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -35,6 +35,7 @@
         </nav>
         <nav id="recent-chats" aria-label="Recent chats" hidden>
           <p class="nav-label">Recent chats</p>
+          <button id="delete-all-chats" class="quiet-button" type="button" hidden>Delete all chats</button>
           <div id="thread-list"></div>
           <p id="thread-status" class="nav-label" role="status"></p>
           <button id="retry-threads" class="quiet-button" type="button" hidden>Retry</button>

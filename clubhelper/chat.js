@@ -279,6 +279,29 @@
     }
   });
 
+  byId('delete-all-chats').addEventListener('click', async () => {
+    if (busy || preparingFiles || !window.confirm('Permanently delete all your saved chats, including the open conversation? This cannot be undone.')) return;
+    const status = byId('thread-status');
+    threadLoad++;
+    byId('retry-threads').hidden = true;
+    setBusy(true);
+    status.textContent = 'Deleting chats…';
+    try {
+      await api('POST', { confirm: true }, authorization, '?view=delete-all-chats');
+      savedTurns.clear();
+      if (threadId || history.length) clearChat();
+      renderThreads();
+      status.textContent = 'No recent chats';
+    } catch (error) {
+      if (error.status === 401) return lock();
+      status.textContent = error.message;
+      byId('retry-threads').hidden = false;
+    } finally {
+      if (signedInId) setBusy(false);
+      else busy = false;
+    }
+  });
+
   async function deleteThread(id, title) {
     if (busy || preparingFiles || !window.confirm(`Delete “${title}” and all its messages? This cannot be undone.`)) return;
     const status = byId('thread-status');
@@ -613,7 +636,7 @@
 
   function updateComposer() {
     const blocked = busy || preparingFiles;
-    for (const id of ['attach-image', 'attach-pdf', 'make-quiz', 'send', 'new-chat', 'lock-chat', 'cancel-edit', 'usage-toggle', 'history-toggle']) {
+    for (const id of ['attach-image', 'attach-pdf', 'make-quiz', 'delete-all-chats', 'send', 'new-chat', 'lock-chat', 'cancel-edit', 'usage-toggle', 'history-toggle']) {
       byId(id).disabled = blocked;
     }
     webButton.disabled = busy;
@@ -745,6 +768,7 @@
       byId('usage-toggle').hidden = !isAdmin;
       historyAvailable = result.chatHistoryAvailable === true;
       const personal = historyAvailable && !isAdmin;
+      byId('delete-all-chats').hidden = !personal || result.canDeleteAllChats !== true;
       byId('recent-chats').hidden = !personal;
       byId('open-chats').hidden = !personal;
       byId('history-toggle').hidden = !isAdmin || !historyAvailable;

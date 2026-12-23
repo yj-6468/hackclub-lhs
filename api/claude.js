@@ -209,6 +209,7 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
         } catch { console.warn('Club helper could not create a refresh session.'); }
       }
       return send(200, { ok: true, userId, allowedModels, ...(defaultModel !== 'haiku' ? { defaultModel } : {}), ...(session ? { session } : {}), ...(isAdmin ? { isAdmin } : {}),
+        ...(usageStore && slot === 15 ? { canDeleteAllChats: true } : {}),
         ...(usageStore && (isAdmin || personalHistory) ? { chatHistoryAvailable: true } : {}), ...(pdfStore ? { largePDFUploads: true } : {}) });
     }
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -218,6 +219,17 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     try { body = await readBody(req); }
     catch (error) { return send(error.message === 'too-large' ? 413 : 400, { error: 'The message is too large or could not be read.' }); }
     const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+    if (view === 'delete-all-chats') {
+      if (slot !== 15) return send(403, { error: 'You cannot clear chat history.' });
+      if (body?.confirm !== true) return send(400, { error: 'Confirm deletion first.' });
+      if (!usageStore) return send(503, { error: 'Chat storage is unavailable.' });
+      try {
+        await usageStore.deleteAllChats(userId);
+        return send(200, { ok: true });
+      } catch {
+        return send(503, { error: 'Could not finish clearing chats. Please try again.' });
+      }
+    }
     if (view === 'delete-thread') {
       if (!personalHistory) return send(403, { error: 'You cannot delete chats.' });
       if (typeof body?.threadId !== 'string' || !uuid.test(body.threadId)) {

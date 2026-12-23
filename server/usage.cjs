@@ -131,6 +131,30 @@ function createUsageStore(env, fetchImpl = fetch) {
         })
       };
     },
+    async deleteAllChats(id) {
+      // Read only this member's index keys, never the contents or usage counters.
+      const prefix = key + ':chat-index:' + memberKey(id) + ':';
+      const today = Date.parse(usageDay(Date.now()));
+      const batch = 100;
+      // Include an extra Eastern calendar day for daylight-saving transitions.
+      let indexes = Array.from({ length: 16 }, (_, i) =>
+        prefix + new Date(today - i * 86400000).toISOString().slice(0, 10));
+      while (indexes.length) {
+        const pages = await command('/pipeline', indexes.map(index => ['ZRANGE', index, 0, batch - 1]));
+        if (pages.length !== indexes.length) throw new Error('Incomplete chat index.');
+        const commands = [];
+        const more = [];
+        pages.forEach(({ result }, i) => {
+          if (!Array.isArray(result) || result.some(entry => !entry.startsWith(key + ':chat:'))) {
+            throw new Error('Invalid chat index.');
+          }
+          if (result.length) commands.push(['ZREM', indexes[i], ...result], ['DEL', ...result]);
+          if (result.length === batch) more.push(indexes[i]);
+        });
+        if (commands.length) await transact(commands);
+        indexes = more;
+      }
+    },
     async deleteThread(id, threadId) {
       // Only derive deletion keys from this member's index, including older single-turn chats.
       const commands = [];

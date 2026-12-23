@@ -219,6 +219,10 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     w.HTMLElement.prototype.scrollIntoView = () => {};
     let sent;
     w.fetch = async (url, init) => {
+      if (url.includes('view=delete-all-chats')) {
+        assert.deepEqual(JSON.parse(init.body), { confirm: true });
+        return Response.json({ok: true});
+      }
       if (url.includes('view=delete-thread')) {
         assert.equal(JSON.parse(init.body).threadId, 'a');
         return Response.json({ ok: true });
@@ -227,7 +231,7 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
         sent = JSON.parse(init.body);
         return Response.json({ reply: 'Third reply', turn: { threadId: 'a', turnId: 'c', parentId: 'b', timestamp: '2026-12-04T12:00:00Z' } });
       }
-      if (!url.includes('?')) return Response.json({ userId: 'personal', chatHistoryAvailable: true, allowedModels: ['sonnet', 'haiku', 'opus'], defaultModel: 'sonnet' });
+      if (!url.includes('?')) return Response.json({ userId: 'personal', chatHistoryAvailable: true, canDeleteAllChats: true, allowedModels: ['sonnet', 'haiku', 'opus'], defaultModel: 'sonnet' });
       assert.match(url, /view=history/);
       assert.doesNotMatch(url, /member=/);
       return Response.json({ entries: [
@@ -268,6 +272,16 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     await tick();
     assert.equal(el('messages').children.length, 0);
     assert.equal(list.textContent, 'Legacy question');
+    list.firstChild.click();
+    assert.equal(el('delete-all-chats').hidden, false);
+    w.confirm = () => false;
+    el('delete-all-chats').click();
+    assert.equal(list.textContent, 'Legacy question');
+    w.confirm = () => true;
+    el('delete-all-chats').click();
+    await tick();
+    assert.equal(list.textContent, '');
+    assert.equal(el('messages').children.length, 0);
     assert.equal(w.sessionStorage.getItem('club-thread'), null);
     el('lock-chat').click();
     assert.equal(list.textContent, '');

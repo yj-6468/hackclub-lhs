@@ -618,3 +618,48 @@ test('thread deletion removes only matching chat records and index entries, incl
   assert.match(actions[3][1], /:chat:old$/);
   assert.match(actions[0][1], /:chat-index:/);
 });
+
+test('only slot 15 can confirm clearing history and cannot target a different member', async () => {
+  const config = { ...env };
+  const removed = [];
+  for (const slot of [15, 16, 17]) {
+    config[`CLAUDE_USER_${slot}_ID`] = 'user' + slot;
+    config[`CLAUDE_USER_${slot}_PASSWORD`] = 'fixture-password';
+  }
+  const handler = createHandler({ env: config, usageStore: { deleteAllChats: id => removed.push(id) } });
+  const url = '/api/clubhelper?view=delete-all-chats';
+  for (const slot of [15, 16, 17]) {
+    const headers = { authorization: credentials('user' + slot, 'fixture-password') };
+    const login = await request(handler, { method: 'GET', headers });
+    assert.equal(!!login.body.canDeleteAllChats, slot === 15);
+    if (slot === 15) assert.equal((await request(handler, { url, headers, body: {} })).status, 400);
+    const result = await request(handler, { url, headers, body: { confirm: true, member: 'user17' } });
+    assert.equal(result.status, slot === 15 ? 200 : 403);
+  }
+  assert.deepEqual(removed, ['user15']);
+});
+
+test('clear history removes only indexed chat records across days and batches', async () => {
+  const { createUsageStore } = require('../server/usage.cjs');
+  const deleted = [];
+  let calls = 0;
+  const store = createUsageStore({ KV_REST_API_URL: 'https://test.upstash.io', KV_REST_API_TOKEN: 'test' }, async (url, init) => {
+    const commands = JSON.parse(init.body);
+    if (url.endsWith('/pipeline')) {
+      calls++;
+      return Response.json(commands.map(([, index], i) => {
+        const prefix = index.split(':chat-index:')[0] + ':chat:';
+        const size = calls === 1 && i === 0 ? 100 : i <= 1 ? 1 : 0;
+        return { result: Array.from({length: size}, (_, n) => prefix + [calls, i, n].join('-')) };
+      }));
+    }
+    for (const [op, ...keys] of commands) {
+      if (op === 'DEL') deleted.push(...keys);
+      else assert.equal(op, 'ZREM');
+    }
+    return Response.json(commands.map(() => ({ result: 1 })));
+  });
+  await store.deleteAllChats('user15');
+  assert.equal(deleted.length, 102);
+  assert.ok(deleted.every(key => key.includes(':chat:')));
+});
