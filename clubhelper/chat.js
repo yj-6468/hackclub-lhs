@@ -325,13 +325,55 @@
     }
   }
 
+  function editThreadTitle(button, id, latest) {
+    if (busy || preparingFiles) return;
+    const input = document.createElement('input');
+    input.className = 'thread-title';
+    input.setAttribute('aria-label', 'Chat name');
+    input.maxLength = 90;
+    input.value = button.title;
+    button.replaceWith(input);
+    input.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        input.value = button.title;
+        input.blur();
+      } else if (event.key === 'Enter') input.blur();
+    });
+    input.addEventListener('blur', async () => {
+      input.replaceWith(button);
+      const title = input.value.trim();
+      if (!title || title === button.title || busy || preparingFiles) return;
+      const status = byId('thread-status');
+      setBusy(true);
+      status.textContent = 'Saving name…';
+      try {
+        const result = await api('POST', { threadId: id, title }, authorization, '?view=rename-thread');
+        latest.title = result.title;
+        renderThreads();
+        status.textContent = '';
+      } catch (error) {
+        if (error.status === 401) return lock();
+        status.textContent = error.message;
+      } finally {
+        if (signedInId) setBusy(false);
+        else busy = false;
+      }
+    }, { once: true });
+    input.focus();
+    input.select();
+  }
+
   function renderThreads() {
     const list = byId('thread-list');
     list.replaceChildren();
     const threads = new Map();
+    const titles = new Map();
     const recent = [...savedTurns.values()].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
     for (const turn of recent) {
       const id = turn.threadId || turn.turnId;
+      if (turn.title && !titles.has(id)) titles.set(id, turn.title);
       if (threads.has(id)) continue;
       const chain = [];
       let current = turn;
@@ -345,7 +387,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.thread = id;
-      button.title = turns[0].message.trim().replace(/\s+/g, ' ').slice(0, 90);
+      button.title = titles.get(id) || turns[0].message.trim().replace(/\s+/g, ' ').slice(0, 90);
       button.textContent = button.title;
       button.setAttribute('aria-current', String(id === threadId));
       button.addEventListener('click', () => {
@@ -365,6 +407,13 @@
         renderThreads();
         messages.scrollTop = messages.scrollHeight;
       });
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'rename-thread';
+      rename.title = 'Rename chat';
+      rename.setAttribute('aria-label', 'Rename chat: ' + button.title);
+      rename.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4"/></svg>';
+      rename.addEventListener('click', () => editThreadTitle(button, id, turns.at(-1)));
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'delete-thread';
@@ -372,7 +421,7 @@
       remove.setAttribute('aria-label', 'Delete chat: ' + button.title);
       remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
       remove.addEventListener('click', () => deleteThread(id, button.title));
-      list.append(button, remove);
+      list.append(button, rename, remove);
     }
   }
 

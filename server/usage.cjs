@@ -155,6 +155,23 @@ function createUsageStore(env, fetchImpl = fetch) {
         indexes = more;
       }
     },
+    async renameThread(id, threadId, title) {
+      // Resolve the newest turn through the authenticated member's own index.
+      let offset = 0;
+      do {
+        const page = await this.readChats(id, '', offset);
+        const turn = page.entries.find(entry => (entry.threadId || entry.turnId) === threadId);
+        if (turn) {
+          const entryKey = key + ':chat:' + turn.turnId;
+          // Never recreate a deleted turn or restart its 14-day retention period.
+          const response = await command('/', ['SET', entryKey, JSON.stringify({ ...turn, title }), 'XX', 'KEEPTTL']);
+          if (response.error) throw new Error('Could not save chat title.');
+          return response.result === 'OK';
+        }
+        offset = page.next;
+      } while (offset !== null);
+      return false;
+    },
     async deleteThread(id, threadId) {
       // Only derive deletion keys from this member's index, including older single-turn chats.
       const commands = [];

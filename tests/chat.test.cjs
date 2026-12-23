@@ -219,6 +219,10 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     w.HTMLElement.prototype.scrollIntoView = () => {};
     let sent;
     w.fetch = async (url, init) => {
+      if (url.includes('view=rename-thread')) {
+        assert.deepEqual(JSON.parse(init.body), { threadId: 'a', title: 'Study plan' });
+        return Response.json({ title: 'Study plan' });
+      }
       if (url.includes('view=delete-all-chats')) {
         assert.deepEqual(JSON.parse(init.body), { confirm: true });
         return Response.json({ok: true});
@@ -250,6 +254,17 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     assert.equal(el('recent-chats').hidden, false);
     const list = el('thread-list');
     assert.deepEqual(Array.from(list.querySelectorAll('[data-thread]'), button => button.textContent), ['My question', 'Legacy question']);
+    list.querySelector('.rename-thread').click();
+    const edit = list.querySelector('input');
+    edit.value = 'Discard';
+    edit.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(list.firstChild.textContent, 'My question');
+    list.querySelector('.rename-thread').click();
+    const title = list.querySelector('input');
+    title.value = 'Study plan';
+    title.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+    await tick();
+    assert.equal(list.firstChild.textContent, 'Study plan');
     list.firstChild.click();
     assert.equal(el('messages').children.length, 4);
     el('message').value = 'Third';
@@ -257,6 +272,7 @@ test('personal sidebar reopens threads, continues them and clears on sign-out', 
     await tick();
     assert.equal(sent.threadId, 'a');
     assert.equal(sent.parentId, 'b');
+    assert.equal(list.firstChild.textContent, 'Study plan');
     assert.deepEqual(sent.messages.map(message => message.content), ['My question', 'My answer', 'Second', 'Second reply', 'Third']);
     el('new-chat').click();
     list.querySelector('[data-thread=old]').click();
@@ -305,7 +321,7 @@ test('refresh restores the active personal conversation and sign-out clears the 
       assert.equal(init.headers.Authorization, 'Session tab-id');
       if (url.includes('logout')) loggedOut = true;
       if (url.includes('history')) return Response.json({ entries: [
-        { turnId: 'previous', timestamp: new Date().toISOString(), message: 'Earlier question', reply: 'Saved answer' }
+        { turnId: 'previous', title: 'Saved title', timestamp: new Date().toISOString(), message: 'Earlier question', reply: 'Saved answer' }
       ], next: null });
       return Response.json({ userId: 'personal', chatHistoryAvailable: true });
     };
@@ -313,6 +329,7 @@ test('refresh restores the active personal conversation and sign-out clears the 
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(el('access-panel').hidden, true);
     assert.match(el('messages').textContent, /Saved answer/);
+    assert.equal(el('thread-list').firstChild.textContent, 'Saved title');
     el('lock-chat').click();
     assert.ok(loggedOut);
     assert.equal(w.sessionStorage.length, 0);

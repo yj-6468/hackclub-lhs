@@ -663,3 +663,38 @@ test('clear history removes only indexed chat records across days and batches', 
   assert.equal(deleted.length, 102);
   assert.ok(deleted.every(key => key.includes(':chat:')));
 });
+
+test('renaming is scoped to the signed-in member and preserves expiration', async () => {
+  const { createUsageStore } = require('../server/usage.cjs');
+  const writes = [];
+  const store = createUsageStore({ KV_REST_API_URL: 'https://test.upstash.io', KV_REST_API_TOKEN: 'test' }, async (_, init) => {
+    writes.push(JSON.parse(init.body));
+    return Response.json({result:'OK'});
+  });
+  const threadId = '11111111-1111-1111-1111-111111111111';
+  const legacy = '22222222-2222-2222-2222-222222222222';
+  store.readChats = async (id, date, offset) => {
+    assert.equal(id, 'personal');
+    return offset === 0 ? {entries:[{turnId:legacy}], next:1}
+      : {entries:[{threadId, turnId:'latest', message:'Original question', reply:'Answer'}], next:null};
+  };
+  const url = '/api/clubhelper?view=rename-thread';
+  const body = {threadId, member:'other', title:'  New  title '};
+  for (const slot of [15, 16, 17]) {
+    const config = {...env, [`CLAUDE_USER_${slot}_ID`]:'personal', [`CLAUDE_USER_${slot}_PASSWORD`]:'fixture-password'};
+    const handler = createHandler({env:config, usageStore:store});
+    const headers = {authorization:credentials('personal','fixture-password')};
+    assert.equal((await request(handler, {url,body})).status, 403);
+    for (const title of ['  ', 'x'.repeat(91), true]) {
+      assert.equal((await request(handler, {url,headers,body:{...body,title}})).status, 400);
+    }
+    assert.equal((await request(handler, {url,headers,body:{...body,threadId:threadId.replace('1','4')}})).status, 404);
+    assert.deepEqual((await request(handler, {url,headers,body})).body, {title:'New title'});
+    assert.equal((await request(handler, {url,headers,body:{...body,threadId:legacy}})).status, 200);
+  }
+  assert.equal(writes.length, 6);
+  assert.match(writes[0][1], /:chat:latest$/);
+  assert.ok(writes[1][1].endsWith(legacy));
+  assert.deepEqual(writes[0].slice(3), ['XX','KEEPTTL']);
+  assert.deepEqual(JSON.parse(writes[0][2]), {threadId, turnId:'latest', title:'New title', message:'Original question', reply:'Answer'});
+});

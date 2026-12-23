@@ -230,6 +230,22 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
         return send(503, { error: 'Could not finish clearing chats. Please try again.' });
       }
     }
+    if (view === 'rename-thread') {
+      if (!personalHistory) return send(403, { error: 'You cannot rename chats.' });
+      const title = typeof body?.title === 'string' ? body.title.trim().replace(/\s+/g, ' ') : '';
+      if (typeof body?.threadId !== 'string' || !uuid.test(body.threadId) || !title || title.length > 90) {
+        return send(400, { error: 'Choose a saved chat and enter a title of 1–90 characters.' });
+      }
+      if (!usageStore) return send(503, { error: 'Chat storage is unavailable.' });
+      try {
+        if (!await usageStore.renameThread(userId, body.threadId, title)) {
+          return send(404, { error: 'This chat is no longer available.' });
+        }
+        return send(200, { title });
+      } catch {
+        return send(503, { error: 'Could not rename this chat. Please try again.' });
+      }
+    }
     if (view === 'delete-thread') {
       if (!personalHistory) return send(403, { error: 'You cannot delete chats.' });
       if (typeof body?.threadId !== 'string' || !uuid.test(body.threadId)) {

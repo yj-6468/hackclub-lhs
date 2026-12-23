@@ -212,9 +212,10 @@ noscript { padding: 16px; color: #bd4242; font-size: 13px; }
 .toolbar:has(#usage-toggle:not([hidden])) { flex-wrap: wrap; justify-content: flex-end; }
 
 #recent-chats { margin-top: 24px; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-#thread-list { display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: center; }
-#thread-list button.delete-thread { display: grid; place-items: center; color: var(--muted); padding: 7px; }
-#thread-list .delete-thread svg { width: 15px; height: 15px; }
+#thread-list { display: grid; grid-template-columns: minmax(0, 1fr) 30px 30px; align-items: center; }
+#thread-list .thread-title { width: 100%; min-width: 0; padding: 8px; border-radius: 5px; border: 1px solid var(--accent); font-size: 14px; }
+#thread-list button.rename-thread, #thread-list button.delete-thread { display: grid; place-items: center; color: var(--muted); padding: 7px; }
+#thread-list .rename-thread svg, #thread-list .delete-thread svg { width: 15px; height: 15px; }
 #thread-list button.delete-thread:hover { background: #fbe9e7; color: #b42318; }
 #thread-list button {
   display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 6px;
