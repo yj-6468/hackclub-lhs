@@ -142,8 +142,8 @@ test('all 25 account slots can sign in without returning the account list or pas
   for (let slot = 1; slot <= 25; slot++) {
     const result = await request(handler, { method: 'GET', headers: { authorization: credentials(`member${slot}`, `unique-test-password-${slot}`) } });
     assert.equal(result.status, 200);
-    const allowedModels = [1, 3, 6, 7, 15, 16].includes(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
-    assert.deepEqual(result.body, { ok: true, userId: `member${slot}`, allowedModels, ...(slot === 16 ? { defaultModel: 'sonnet' } : {}) });
+    const allowedModels = [1, 3, 6, 7, 15, 16, 17].includes(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
+    assert.deepEqual(result.body, { ok: true, userId: `member${slot}`, allowedModels, ...([16, 17].includes(slot) ? { defaultModel: 'sonnet' } : {}) });
   }
   assert.equal((await request(handler, { method: 'GET', headers: { authorization: credentials('member26', 'unique-test-password-26') } })).status, 401);
 });
@@ -225,7 +225,7 @@ test('only the authenticated slots can request Opus and client model IDs are rej
   for (let slot = 1; slot <= 25; slot++) {
     const headers = { authorization: credentials(`member${26 - slot}`, `test-password-${slot}`) };
     const result = await request(handler, { headers, body: { messages: question, model: 'opus', slot: 1 } });
-    assert.equal(result.status, [1, 3, 6, 7, 15, 16].includes(slot) ? 200 : 403);
+    assert.equal(result.status, [1, 3, 6, 7, 15, 16, 17].includes(slot) ? 200 : 403);
   }
   const headers = { authorization: credentials('member24', 'test-password-2') };
   assert.equal((await request(handler, { headers, body: { messages: question, model: 'haiku' } })).status, 200);
@@ -235,7 +235,7 @@ test('only the authenticated slots can request Opus and client model IDs are rej
     assert.equal((await request(handler, { headers, body: { messages: question, model } })).status, 400);
   }
   assert.deepEqual(forwardedModels, [
-    ...Array(6).fill('claude-opus-5-5'), 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'
+    ...Array(7).fill('claude-opus-5-5'), 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'
   ]);
 });
 
@@ -502,7 +502,7 @@ test('estimates model, cache, search, and long Haiku usage in integer USD nanodo
 });
 
 
-for (const slot of [15, 16]) test(`slot ${slot} gets personal history without access to other members or admin tools`, async () => {
+for (const slot of [15, 16, 17]) test(`slot ${slot} gets personal history without access to other members or admin tools`, async () => {
   const config = { ...env, [`CLAUDE_USER_${slot}_ID`]: 'personal', [`CLAUDE_USER_${slot}_PASSWORD`]: 'fixture-password' };
   const reads = [];
   const saved = [];
@@ -514,11 +514,6 @@ for (const slot of [15, 16]) test(`slot ${slot} gets personal history without ac
   const headers = { authorization: credentials('personal', 'fixture-password') };
   const get = query => request(handler, { method: 'GET', headers, url: '/api/clubhelper' + query });
   assert.equal((await get('')).body.chatHistoryAvailable, true);
-  if (slot === 15) {
-    const login = await request(handler, { method: 'GET', headers: { ...headers, 'x-club-login': '1' } });
-    assert.equal(login.body.session, undefined);
-    assert.equal(login.headers['Set-Cookie'], undefined);
-  }
   assert.equal((await request(handler, { method: 'GET' })).body.chatHistoryAvailable, undefined);
   assert.deepEqual((await get('?view=history')).body, { entries: [], next: null });
   for (const view of ['history&member=member01', 'diagnostics', 'usage']) {
@@ -550,8 +545,11 @@ test('long prompts reach Claude intact with optional family-specific model setti
   assert.deepEqual(calls, ['claude-sonnet-5-6', 'claude-opus-5-6']);
 });
 
-test('only slot 16 can restore a session and signing out revokes it', async () => {
-  const config = { ...env, CLAUDE_USER_16_ID: 'personal', CLAUDE_USER_16_PASSWORD: 'fixture-password' };
+for (const slot of [15, 16, 17]) test(`slot ${slot} can restore only its own session and signing out revokes it`, async () => {
+  const config = { ...env, [`CLAUDE_USER_${slot}_ID`]: 'personal', [`CLAUDE_USER_${slot}_PASSWORD`]: 'fixture-password' };
+  const otherSlot = slot === 15 ? 17 : 15;
+  config[`CLAUDE_USER_${otherSlot}_ID`] = 'another';
+  config[`CLAUDE_USER_${otherSlot}_PASSWORD`] = 'another-pass';
   const sessions = new Set();
   const handler = createHandler({ env: config, usageStore: {
     createSession: key => sessions.add(key),
@@ -567,18 +565,20 @@ test('only slot 16 can restore a session and signing out revokes it', async () =
   const headers = { cookie: signed.headers['Set-Cookie'].split(';')[0], authorization: 'Session ' + signed.body.session };
   const restore = () => request(handler, { method: 'GET', headers });
   assert.equal((await restore()).body.userId, 'personal');
+  const switched = headers.authorization.replace('Session ' + slot + '.', 'Session ' + otherSlot + '.');
+  assert.equal((await request(handler, { method: 'GET', headers: { ...headers, authorization: switched } })).status, 401);
   assert.equal((await request(handler, { method: 'GET', headers: { ...headers, cookie: '' } })).status, 401);
-  config.CLAUDE_USER_16_PASSWORD = 'another-password';
+  config[`CLAUDE_USER_${slot}_PASSWORD`] = 'another-password';
   assert.equal((await restore()).status, 401);
-  config.CLAUDE_USER_16_PASSWORD = 'fixture-password';
+  config[`CLAUDE_USER_${slot}_PASSWORD`] = 'fixture-password';
   const logout = await request(handler, { url: '/api/clubhelper?view=logout', headers, body: {} });
   assert.match(logout.headers['Set-Cookie'], /Max-Age=0/);
   assert.equal((await restore()).status, 401);
 });
 
 
-test('slot 16 defaults to Sonnet and deletion is scoped to its authenticated ID', async () => {
-  const config = { ...env, CLAUDE_USER_16_ID: 'personal', CLAUDE_USER_16_PASSWORD: 'fixture-password' };
+for (const slot of [16, 17]) test(`slot ${slot} defaults to Sonnet and deletion is scoped to its authenticated ID`, async () => {
+  const config = { ...env, [`CLAUDE_USER_${slot}_ID`]: 'personal', [`CLAUDE_USER_${slot}_PASSWORD`]: 'fixture-password' };
   const deleted = [];
   const handler = createHandler({ env: config, usageStore: {
     async record() {},

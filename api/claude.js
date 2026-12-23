@@ -8,7 +8,8 @@ const MAX_BODY_BYTES = 4_000_000;
 const MAX_ATTACHMENT_CHARS = 3_100_000;
 const MAX_INLINE_PDF_BYTES = 2_000_000;
 const MAX_MESSAGES = 21;
-const OPUS_SLOTS = new Set([1, 3, 6, 7, 15, 16]);
+const PERSONAL_SLOTS = new Set([15, 16, 17]);
+const OPUS_SLOTS = new Set([1, 3, 6, 7, ...PERSONAL_SLOTS]);
 const MODEL_IDS = Object.freeze({
   sonnet: 'claude-sonnet-5-5',
   haiku: 'claude-haiku-5-5',
@@ -87,7 +88,7 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-// Bind the tab and HttpOnly cookie to the current slot 16 credentials.
+// Bind the tab and HttpOnly cookie to the current account credentials.
 function sessionKey(account, tab, cookie) {
   return createHash('sha256').update(account.idDigest).update(account.passwordDigest)
     .update(tab).update(cookie).digest('hex');
@@ -141,10 +142,13 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     }
     const params = new URL(req.url || '/', 'http://localhost').searchParams;
     const view = params.get('view');
-    const tab = /^Session ([a-f0-9]{32})$/.exec(req.headers.authorization || '')?.[1];
+    // Older sessions without a slot prefix were issued only to slot 16.
+    const sessionHeader = /^Session ((?:(\d{2})\.)?[a-f0-9]{32})$/.exec(req.headers.authorization || '');
+    const tab = sessionHeader?.[1];
+    const sessionSlot = Number(sessionHeader?.[2] ?? 16);
     const cookie = /(?:^|; *)clubhelper_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
     let account = authenticate(req.headers.authorization, accounts);
-    const personal = accounts.find(item => item.slot === 16);
+    const personal = PERSONAL_SLOTS.has(sessionSlot) && accounts.find(item => item.slot === sessionSlot);
     if (tab && cookie && personal && usageStore) {
       const key = sessionKey(personal, tab, cookie);
       try {
@@ -164,8 +168,8 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     const { id: userId, slot } = account;
     const allowedModels = OPUS_SLOTS.has(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
     const isAdmin = slot === 1 && userId === 'admin';
-    const personalHistory = slot === 15 || slot === 16;
-    const defaultModel = slot === 16 ? 'sonnet' : 'haiku';
+    const personalHistory = PERSONAL_SLOTS.has(slot);
+    const defaultModel = (slot === 16 || slot === 17) ? 'sonnet' : 'haiku';
     if (req.method === 'GET') {
       const date = params.get('date') || '';
       if (view === 'usage' || view === 'diagnostics' || view === 'history') {
@@ -195,9 +199,9 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
         }
       }
       let session;
-      if (slot === 16 && usageStore && !tab && req.headers['x-club-login'] === '1') {
+      if (personalHistory && usageStore && !tab && req.headers['x-club-login'] === '1') {
         const token = randomBytes(32).toString('hex');
-        const tabId = randomBytes(16).toString('hex');
+        const tabId = slot + '.' + randomBytes(16).toString('hex');
         try {
           await usageStore.createSession(sessionKey(account, tabId, token));
           res.setHeader('Set-Cookie', 'clubhelper_session=' + token + '; ' + cookieFlags);
