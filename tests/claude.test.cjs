@@ -142,7 +142,7 @@ test('all 25 account slots can sign in without returning the account list or pas
   for (let slot = 1; slot <= 25; slot++) {
     const result = await request(handler, { method: 'GET', headers: { authorization: credentials(`member${slot}`, `unique-test-password-${slot}`) } });
     assert.equal(result.status, 200);
-    const allowedModels = [1, 3, 6, 7, 16].includes(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
+    const allowedModels = [1, 3, 6, 7, 15, 16].includes(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
     assert.deepEqual(result.body, { ok: true, userId: `member${slot}`, allowedModels, ...(slot === 16 ? { defaultModel: 'sonnet' } : {}) });
   }
   assert.equal((await request(handler, { method: 'GET', headers: { authorization: credentials('member26', 'unique-test-password-26') } })).status, 401);
@@ -225,7 +225,7 @@ test('only the authenticated slots can request Opus and client model IDs are rej
   for (let slot = 1; slot <= 25; slot++) {
     const headers = { authorization: credentials(`member${26 - slot}`, `test-password-${slot}`) };
     const result = await request(handler, { headers, body: { messages: question, model: 'opus', slot: 1 } });
-    assert.equal(result.status, [1, 3, 6, 7, 16].includes(slot) ? 200 : 403);
+    assert.equal(result.status, [1, 3, 6, 7, 15, 16].includes(slot) ? 200 : 403);
   }
   const headers = { authorization: credentials('member24', 'test-password-2') };
   assert.equal((await request(handler, { headers, body: { messages: question, model: 'haiku' } })).status, 200);
@@ -235,7 +235,7 @@ test('only the authenticated slots can request Opus and client model IDs are rej
     assert.equal((await request(handler, { headers, body: { messages: question, model } })).status, 400);
   }
   assert.deepEqual(forwardedModels, [
-    ...Array(5).fill('claude-opus-5-5'), 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'
+    ...Array(6).fill('claude-opus-5-5'), 'claude-haiku-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'
   ]);
 });
 
@@ -502,17 +502,23 @@ test('estimates model, cache, search, and long Haiku usage in integer USD nanodo
 });
 
 
-test('slot 16 gets personal history without access to other members or admin tools', async () => {
-  const config = { ...env, CLAUDE_USER_16_ID: 'personal', CLAUDE_USER_16_PASSWORD: 'fixture-password' };
+for (const slot of [15, 16]) test(`slot ${slot} gets personal history without access to other members or admin tools`, async () => {
+  const config = { ...env, [`CLAUDE_USER_${slot}_ID`]: 'personal', [`CLAUDE_USER_${slot}_PASSWORD`]: 'fixture-password' };
   const reads = [];
   const saved = [];
   const handler = createHandler({ env: config, fetchImpl: async () => success(), usageStore: {
+    async createSession() {},
     async record(id, totals, timestamp, chat) { saved.push(chat); },
     async readChats(id) { reads.push(id); return { entries: saved, next: null }; }
   } });
   const headers = { authorization: credentials('personal', 'fixture-password') };
   const get = query => request(handler, { method: 'GET', headers, url: '/api/clubhelper' + query });
   assert.equal((await get('')).body.chatHistoryAvailable, true);
+  if (slot === 15) {
+    const login = await request(handler, { method: 'GET', headers: { ...headers, 'x-club-login': '1' } });
+    assert.equal(login.body.session, undefined);
+    assert.equal(login.headers['Set-Cookie'], undefined);
+  }
   assert.equal((await request(handler, { method: 'GET' })).body.chatHistoryAvailable, undefined);
   assert.deepEqual((await get('?view=history')).body, { entries: [], next: null });
   for (const view of ['history&member=member01', 'diagnostics', 'usage']) {

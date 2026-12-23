@@ -8,7 +8,7 @@ const MAX_BODY_BYTES = 4_000_000;
 const MAX_ATTACHMENT_CHARS = 3_100_000;
 const MAX_INLINE_PDF_BYTES = 2_000_000;
 const MAX_MESSAGES = 21;
-const OPUS_SLOTS = new Set([1, 3, 6, 7, 16]);
+const OPUS_SLOTS = new Set([1, 3, 6, 7, 15, 16]);
 const MODEL_IDS = Object.freeze({
   sonnet: 'claude-sonnet-5-5',
   haiku: 'claude-haiku-5-5',
@@ -164,8 +164,8 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
     const { id: userId, slot } = account;
     const allowedModels = OPUS_SLOTS.has(slot) ? ['sonnet', 'haiku', 'opus'] : ['sonnet', 'haiku'];
     const isAdmin = slot === 1 && userId === 'admin';
-    const personalHistory = slot === 16;
-    const defaultModel = personalHistory ? 'sonnet' : 'haiku';
+    const personalHistory = slot === 15 || slot === 16;
+    const defaultModel = slot === 16 ? 'sonnet' : 'haiku';
     if (req.method === 'GET') {
       const date = params.get('date') || '';
       if (view === 'usage' || view === 'diagnostics' || view === 'history') {
@@ -195,7 +195,7 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
         }
       }
       let session;
-      if (personalHistory && usageStore && !tab && req.headers['x-club-login'] === '1') {
+      if (slot === 16 && usageStore && !tab && req.headers['x-club-login'] === '1') {
         const token = randomBytes(32).toString('hex');
         const tabId = randomBytes(16).toString('hex');
         try {
@@ -204,7 +204,7 @@ function createHandler({ env = process.env, fetchImpl = fetch, now = Date.now, u
           session = tabId;
         } catch { console.warn('Club helper could not create a refresh session.'); }
       }
-      return send(200, { ok: true, userId, allowedModels, ...(personalHistory ? { defaultModel } : {}), ...(session ? { session } : {}), ...(isAdmin ? { isAdmin } : {}),
+      return send(200, { ok: true, userId, allowedModels, ...(defaultModel !== 'haiku' ? { defaultModel } : {}), ...(session ? { session } : {}), ...(isAdmin ? { isAdmin } : {}),
         ...(usageStore && (isAdmin || personalHistory) ? { chatHistoryAvailable: true } : {}), ...(pdfStore ? { largePDFUploads: true } : {}) });
     }
     if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
